@@ -41,6 +41,7 @@ var (
 	mcpCallPostID  string
 	mcpCallReplyTo string
 	mcpCallPages   int
+	mcpCallHandle  string
 	mcpCallUnlike  bool
 )
 
@@ -63,6 +64,7 @@ here and cannot be reached from MCP.`,
   xeet mcp call get_x_session_health --allow-account @alice
   xeet mcp call search_x_posts --allow-account @alice --query "go tui" --limit 5
   xeet mcp call get_x_post --allow-account @alice --post-id 1234567890 --pages 2
+  xeet mcp call get_x_user --allow-account @alice --handle @alice --limit 5
   xeet mcp call post_x_post --allow-account @alice --allow-write --text "hello"`,
 }
 
@@ -108,6 +110,7 @@ func init() {
 			"writes allowed per rolling hour across the process (default 10)")
 	}
 	mcpCallCmd.Flags().StringVar(&mcpCallQuery, "query", "", "search query (search_x_posts)")
+	mcpCallCmd.Flags().StringVar(&mcpCallHandle, "handle", "", "handle or profile URL argument (get_x_user)")
 	mcpCallCmd.Flags().IntVar(&mcpCallPages, "pages", 0, "pages argument, 1-5 (get_x_post)")
 	mcpCallCmd.Flags().StringVar(&mcpCallAccount, "account", "", "account_id argument (handle or user id)")
 	mcpCallCmd.Flags().IntVar(&mcpCallLimit, "limit", 0, "limit argument, 1-100 (default 20)")
@@ -256,6 +259,9 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	}
 	if mcpCallPages != 0 {
 		arguments["pages"] = mcpCallPages
+	}
+	if mcpCallHandle != "" {
+		arguments["handle"] = mcpCallHandle
 	}
 	if mcpCallReplyTo != "" {
 		arguments["reply_to_id"] = mcpCallReplyTo
