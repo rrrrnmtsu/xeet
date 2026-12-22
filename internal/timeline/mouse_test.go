@@ -140,18 +140,25 @@ func TestWheelScrollsHoveredColumn(t *testing.T) {
 	}
 	layout := m.layout()
 	x := layout.left + (layout.width + layout.gutter) + 2 // over the second pane
-	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelDown))
-	if m.cur().selected != 0 {
-		t.Fatalf("wheel applied before its flush tick: selected=%d", m.cur().selected)
+	// One event scrolls one line: the selection re-anchors to the post now
+	// at the top only once the offset crosses into the next post.
+	for i := 0; i < 5; i++ {
+		m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelDown))
+		m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
+	}
+	if m.focus != 1 || m.cur().viewport.YOffset != 5 {
+		t.Fatalf("after 5 events: focus=%d offset=%d", m.focus, m.cur().viewport.YOffset)
+	}
+	// posts(10) blocks are 3 lines plus a gap, so post 1 starts at line 4.
+	if m.cur().selected != 1 {
+		t.Fatalf("selection did not follow the view: %d", m.cur().selected)
+	}
+	for i := 0; i < 5; i++ {
+		m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelUp))
 	}
 	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
-	if m.focus != 1 || m.cur().selected != 1 {
-		t.Fatalf("flush: focus=%d selected=%d", m.focus, m.cur().selected)
-	}
-	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelUp))
-	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
-	if m.cur().selected != 0 {
-		t.Fatalf("wheel up did not return: selected=%d", m.cur().selected)
+	if m.cur().viewport.YOffset != 0 || m.cur().selected != 0 {
+		t.Fatalf("wheel up did not return: offset=%d selected=%d", m.cur().viewport.YOffset, m.cur().selected)
 	}
 }
 
@@ -161,7 +168,7 @@ func TestWheelBurstCoalescesIntoOneFlush(t *testing.T) {
 	m.resize()
 	m = loadFeed(t, m, 10)
 	// Five down events within one burst window: the accumulated delta
-	// applies once, so the cursor lands five posts down without five
+	// applies once, so the view lands five lines down without five
 	// relayouts in between.
 	for i := 0; i < 5; i++ {
 		m = update(t, m, mouseWheel(20, 10, tea.MouseButtonWheelDown))
@@ -170,13 +177,33 @@ func TestWheelBurstCoalescesIntoOneFlush(t *testing.T) {
 		t.Fatalf("pending=%v queued=%v", m.wheelPending, m.wheelFlushQueued)
 	}
 	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
-	if m.cur().selected != 5 {
-		t.Fatalf("selected=%d, want 5 after the burst", m.cur().selected)
+	if m.cur().viewport.YOffset != 5 || m.cur().selected != 1 {
+		t.Fatalf("offset=%d selected=%d, want 5 lines and the post now at the top", m.cur().viewport.YOffset, m.cur().selected)
 	}
 	// A stale flush (already consumed) must not move anything again.
 	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
-	if m.cur().selected != 5 {
-		t.Fatalf("stale flush moved the cursor: selected=%d", m.cur().selected)
+	if m.cur().viewport.YOffset != 5 {
+		t.Fatalf("stale flush moved the view: offset=%d", m.cur().viewport.YOffset)
+	}
+}
+
+func TestBackgroundResultsDoNotTugTheScrolledView(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 10)
+	for i := 0; i < 5; i++ {
+		m = update(t, m, mouseWheel(20, 10, tea.MouseButtonWheelDown))
+	}
+	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
+	if m.cur().viewport.YOffset != 5 || m.cur().selected != 1 {
+		t.Fatalf("setup: offset=%d selected=%d", m.cur().viewport.YOffset, m.cur().selected)
+	}
+	// A like landing on the anchored post keeps the view where the user put
+	// it: the selection is fully visible, so nothing may re-snap.
+	m = update(t, m, likeMsg{id: string(rune('a' + 1)), liked: true})
+	if m.cur().viewport.YOffset != 5 {
+		t.Fatalf("background like tugged the view: offset=%d", m.cur().viewport.YOffset)
 	}
 }
 

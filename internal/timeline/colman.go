@@ -37,7 +37,7 @@ func (m *Model) exitColumnManager() tea.Cmd {
 	m.mode = modeFeed
 	m.focus = min(m.colSel, len(m.columns)-1)
 	m.syncViewport()
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 	return m.imageRepaint(m.requestPreviews())
 }
 

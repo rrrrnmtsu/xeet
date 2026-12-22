@@ -19,7 +19,7 @@ func (m Model) cancelSearch() (tea.Model, tea.Cmd) {
 	m.searchInput.Blur()
 	m.colmanPendingAdd = false
 	m.syncViewport()
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 	return m, m.imageRepaint(m.requestPreviews())
 }
 

@@ -93,8 +93,10 @@ func (m *Model) wheelMouse(event tea.MouseEvent) tea.Cmd {
 	return tea.Tick(wheelFlushInterval, func(time.Time) tea.Msg { return wheelFlushMsg{seq: seq} })
 }
 
-// applyWheelFlush moves each accumulated column once and repaints a single
-// frame for the whole burst.
+// applyWheelFlush scrolls each accumulated column once and repaints a single
+// frame for the whole burst. Only the columns whose selection actually moved
+// get their content re-rendered, so a burst costs at most a few pane repaints
+// and the motion stays continuous.
 func (m *Model) applyWheelFlush(msg wheelFlushMsg) tea.Cmd {
 	m.wheelFlushQueued = false
 	if msg.seq != m.wheelFlushSeq || len(m.wheelPending) == 0 {
@@ -106,18 +108,15 @@ func (m *Model) applyWheelFlush(msg wheelFlushMsg) tea.Cmd {
 	if m.mode != modeFeed && m.mode != modeThread {
 		return nil
 	}
+	changed := false
 	for colID, delta := range pending {
 		c := m.columnByID(colID)
-		if c == nil || len(c.posts) == 0 || delta == 0 {
+		if c == nil || delta == 0 {
 			continue
 		}
-		c.selected = max(0, min(len(c.posts)-1, c.selected+delta))
-		c.expanded = false
-	}
-	if m.mode == modeFeed {
-		// A burst that drifted over another pane moves focus there, matching
-		// where the next wheel events will keep landing.
-		for colID := range pending {
+		if m.mode == modeFeed {
+			// A burst that drifted over another pane moves focus there,
+			// matching where the next wheel events will keep landing.
 			for index := range m.columns {
 				if m.columns[index].id == colID {
 					m.setFocus(index)
@@ -125,15 +124,54 @@ func (m *Model) applyWheelFlush(msg wheelFlushMsg) tea.Cmd {
 				}
 			}
 		}
+		changed = m.scrollViewport(c, delta) || changed
+	}
+	if !changed {
+		return nil
 	}
 	m.toast = ""
-	if m.mode == modeThread {
-		m.syncViewport()
-	} else {
-		m.resize()
-	}
-	m.ensureSelectedVisible()
 	return m.imageRepaint(m.requestPreviews(), m.maybeLoadMore())
+}
+
+const (
+	// wheelLinesPerEvent is the scroll distance one wheel event buys. One
+	// line keeps trackpad momentum continuous instead of lurching; the
+	// coalesced burst still applies every event's worth of motion.
+	wheelLinesPerEvent = 1
+	// wheelAnchorInset is how far below the viewport top the selection
+	// anchors, so keyboard navigation after a scroll keeps the scrolloff
+	// margin working without a visible jump.
+	wheelAnchorInset = 2
+)
+
+// scrollViewport moves the pane line-by-line and re-anchors the selection to
+// the post now at the top, so wheel scrolling is continuous instead of
+// jumping post-by-post. The content is re-rendered only when the selection
+// moved: a pure offset change is a cheap line shift for the diff renderer.
+func (m *Model) scrollViewport(c *column, delta int) bool {
+	if len(c.posts) == 0 || len(c.starts) == 0 {
+		return false
+	}
+	maxTop := max(0, c.ends[len(c.ends)-1]+1-c.viewport.Height)
+	offset := max(0, min(maxTop, c.viewport.YOffset+delta*wheelLinesPerEvent))
+	if offset == c.viewport.YOffset {
+		return false
+	}
+	c.viewport.YOffset = offset
+	target := postAtLine(c.starts, offset+wheelAnchorInset)
+	if target < 0 {
+		target = len(c.starts) - 1
+	}
+	if target != c.selected {
+		c.selected = target
+		c.expanded = false
+		if m.mode == modeThread {
+			m.syncViewport()
+		} else {
+			m.syncFeedColumn(c, c.viewport.Width, c == m.cur())
+		}
+	}
+	return true
 }
 
 // clickMouse selects what the pointer is on: clicking a header focuses that

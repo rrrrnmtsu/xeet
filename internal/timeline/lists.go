@@ -55,7 +55,7 @@ func (m Model) cancelListPicker() (tea.Model, tea.Cmd) {
 	m.listPickerLoading = false
 	m.colmanPendingAdd = false
 	m.syncViewport()
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 	return m, m.imageRepaint(m.requestPreviews())
 }
 
