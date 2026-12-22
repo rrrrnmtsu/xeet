@@ -27,6 +27,7 @@ var (
 	muted    lipgloss.Color
 	red      lipgloss.Color
 	yellow   lipgloss.Color
+	green    lipgloss.Color
 	bright   lipgloss.Color
 	dim      lipgloss.Color
 )
@@ -36,7 +37,7 @@ func init() { ApplyTheme(theme.Default()) }
 // ApplyTheme recolors the timeline. Call it before Run; layout is unaffected.
 func ApplyTheme(p theme.Palette) {
 	blue, lavender, pink, muted = p.Blue, p.Lavender, p.Pink, p.Muted
-	red, yellow, bright, dim = p.Red, p.Yellow, p.Bright, p.Dim
+	red, yellow, green, bright, dim = p.Red, p.Yellow, p.Green, p.Bright, p.Dim
 }
 
 type ActionKind int
@@ -93,6 +94,7 @@ type Model struct {
 	action        Action
 	clipboardOK   bool
 	toast         string
+	toastKind     toastKind
 	toastSeq      int
 	liking        map[string]bool
 	// previews is shared by post ID rather than duplicated per column because
@@ -105,35 +107,41 @@ type Model struct {
 	nextColID int
 	accounts  []config.AccountInfo
 
-	mode              mode
-	replyReturn       mode
-	mouseOn           bool
-	wheelPending      map[int]int
-	wheelFlushQueued  bool
-	wheelFlushSeq     int
-	menu              bool
-	menuItems         []menuItem
-	menuSel           int
-	menuX, menuY      int
-	menuW, menuH      int
-	colSel            int
-	colmanAdding      bool
-	colmanKindSel     int
-	colmanPendingAdd  bool
-	baseImageMode     imageMode
-	replyEditor       textarea.Model
-	replyPost         api.TimelinePost
-	replyAccountID    string
-	replyPosting      bool
-	replyErr          error
-	replyNotice       string
-	searchInput       textinput.Model
-	searchReturn      mode
-	listPicker        []api.ListInfo
-	listPickerSel     int
-	listPickerErr     error
-	listPickerLoading bool
-	listReturn        mode
+	mode                mode
+	replyReturn         mode
+	mouseOn             bool
+	wheelPending        map[int]int
+	wheelFlushQueued    bool
+	wheelFlushSeq       int
+	menu                bool
+	menuItems           []menuItem
+	menuSel             int
+	menuX, menuY        int
+	menuW, menuH        int
+	colSel              int
+	colmanAdding        bool
+	colmanKindSel       int
+	colmanPendingAdd    bool
+	colmanAccount       string
+	colmanEditingSearch bool
+	colmanDragging      bool
+	listPickerAccount   string
+	listPickerOverride  bool
+	listAccountID       string
+	baseImageMode       imageMode
+	replyEditor         textarea.Model
+	replyPost           api.TimelinePost
+	replyAccountID      string
+	replyPosting        bool
+	replyErr            error
+	replyNotice         string
+	searchInput         textinput.Model
+	searchReturn        mode
+	listPicker          []api.ListInfo
+	listPickerSel       int
+	listPickerErr       error
+	listPickerLoading   bool
+	listReturn          mode
 }
 
 type pageMsg struct {
@@ -184,11 +192,36 @@ func clockTick() tea.Cmd {
 	return tea.Tick(30*time.Second, func(t time.Time) tea.Msg { return clockTickMsg(t) })
 }
 
+type toastKind int
+
+const (
+	toastInfo toastKind = iota
+	toastSuccess
+	toastError
+)
+
 func (m *Model) showToast(text string) tea.Cmd {
+	return m.showToastKind(text, toastInfo)
+}
+
+func (m *Model) showInfo(text string) tea.Cmd {
+	return m.showToastKind(text, toastInfo)
+}
+
+func (m *Model) showSuccess(text string) tea.Cmd {
+	return m.showToastKind(text, toastSuccess)
+}
+
+func (m *Model) showError(text string) tea.Cmd {
+	return m.showToastKind(text, toastError)
+}
+
+func (m *Model) showToastKind(text string, kind toastKind) tea.Cmd {
 	m.toast = text
+	m.toastKind = kind
 	m.toastSeq++
 	seq := m.toastSeq
-	return tea.Tick(4*time.Second, func(time.Time) tea.Msg { return toastClearMsg{seq} })
+	return tea.Tick(4*time.Second, func(time.Time) tea.Msg { return toastClearMsg{seq: seq} })
 }
 
 type previewState struct {
@@ -200,6 +233,11 @@ type previewState struct {
 	rows       int
 	loading    bool
 	err        error
+	// variant is the X media size this preview was fetched at ("small",
+	// "medium", "large"); a hi-res refresh for the selected post is skipped
+	// while one is already in flight (upgrading).
+	variant   string
+	upgrading bool
 }
 
 type previewMsg struct {
@@ -211,6 +249,7 @@ type previewMsg struct {
 	imageID    uint32
 	columns    int
 	rows       int
+	variant    string
 	err        error
 }
 
@@ -462,12 +501,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if cycled, ok := msg.(accountCycledMsg); ok {
 		if cycled.err != nil {
-			return m, m.showToast(cycled.err.Error())
+			return m, m.showError(cycled.err.Error())
 		}
 		m.accounts = cycled.accounts
 		m.mode = modeFeed
 		reload := m.resetEveryColumnFeed()
-		toast := m.showToast("switched to " + accountInfoLabel(cycled.active))
+		toast := m.showSuccess("switched to " + accountInfoLabel(cycled.active))
 		return m, m.imageRepaint(reload, toast)
 	}
 
@@ -548,9 +587,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyFeedPage(msg)
 	case actionMsg:
 		if msg.err != nil {
-			return m, m.showToast(msg.err.Error())
+			return m, m.showError(msg.err.Error())
 		}
-		return m, m.showToast(msg.message)
+		return m, m.showSuccess(msg.message)
 	case previewMsg:
 		return m, m.applyPreview(msg)
 	case likeMsg:
@@ -711,6 +750,8 @@ func (m *Model) openSelectedThread() tea.Cmd {
 	m.mode = modeThread
 	m.cur().threadRootID = post.ID
 	m.cur().threadPosts = []api.ConversationPost{{TimelinePost: post}}
+	m.cur().threadAncestors = nil
+	m.cur().threadWatchSeen = 0
 	m.cur().threadCursor = ""
 	m.cur().threadLoading = true
 	m.cur().threadErr = nil
@@ -718,7 +759,8 @@ func (m *Model) openSelectedThread() tea.Cmd {
 	m.cur().expanded = false
 	m.cur().viewport.YOffset = 0
 	m.syncViewport()
-	return m.imageRepaint(tea.Batch(m.spinner.Tick, m.requestThread("", false), m.requestPreviews()))
+	return m.imageRepaint(tea.Batch(m.spinner.Tick, m.requestThread("", false), m.requestPreviews(),
+		threadWatchTick(m.cur().id, post.ID)))
 }
 
 // The handlers below back both the feed and a thread. Both lists render the
@@ -736,14 +778,13 @@ func (m *Model) settleLike(msg likeMsg) {
 
 func (m *Model) applyLikeResult(msg likeMsg) tea.Cmd {
 	m.settleLike(msg)
-	toast := "like removed"
+	cmd := m.showSuccess("like removed")
 	switch {
 	case msg.err != nil:
-		toast = "couldn't update like"
+		cmd = m.showError("couldn't update like")
 	case msg.liked:
-		toast = "liked ♥"
+		cmd = m.showSuccess("liked ♥")
 	}
-	cmd := m.showToast(toast)
 	m.syncViewport()
 	m.keepSelectedVisible()
 	return cmd
@@ -754,9 +795,19 @@ func (m *Model) storePreview(msg previewMsg) *column {
 	if c == nil {
 		return nil
 	}
+	if msg.err != nil && msg.variant == "large" && !strings.HasPrefix(msg.postID, zoomKeyPrefix) {
+		// A hi-res refresh failure must not replace the medium preview that
+		// is already on screen; park it so the upgrade is not retried until a
+		// fresh preview replaces this state.
+		if state, ok := m.previews[msg.postID]; ok && !state.loading {
+			state.upgrading = true
+			m.previews[msg.postID] = state
+			return c
+		}
+	}
 	m.previews[msg.postID] = previewState{
 		content: msg.content, nativePath: msg.nativePath, nativeData: msg.nativeData, imageID: msg.imageID,
-		columns: msg.columns, rows: msg.rows, err: msg.err,
+		columns: msg.columns, rows: msg.rows, variant: msg.variant, err: msg.err,
 	}
 	return c
 }
@@ -767,27 +818,40 @@ func (m *Model) applyPreview(msg previewMsg) tea.Cmd {
 		return nil
 	}
 	m.evictDistantPreviews()
+	// A medium preview for the selected post is followed up with the large
+	// variant: the image under the selection gets the sharp payload while
+	// neighbours keep the light one.
+	upgrade := m.maybeUpgradeSelectedPreview()
+	var base tea.Cmd
 	if m.mode == modeThread {
 		if c != m.cur() {
-			return nil
+			return upgrade
 		}
 		m.syncViewport()
 		m.keepSelectedVisible()
-		return m.imageRepaint()
-	}
-	first, count := m.visibleColumnRange()
-	visible := false
-	for index := first; index < first+count; index++ {
-		if &m.columns[index] == c {
-			visible = true
-			break
+		base = m.imageRepaint()
+	} else {
+		first, count := m.visibleColumnRange()
+		visible := false
+		for index := first; index < first+count; index++ {
+			if &m.columns[index] == c {
+				visible = true
+				break
+			}
 		}
+		if !visible {
+			return upgrade
+		}
+		m.resize()
+		base = m.imageRepaint()
 	}
-	if !visible {
-		return nil
+	if upgrade == nil {
+		return base
 	}
-	m.resize()
-	return m.imageRepaint()
+	if base == nil {
+		return upgrade
+	}
+	return tea.Batch(base, upgrade)
 }
 
 func (m *Model) openSelected() tea.Cmd {
@@ -812,7 +876,7 @@ func (m *Model) zoomSelected() tea.Cmd {
 		return nil
 	}
 	if m.imageMode == imageModeOff {
-		return m.showToast("image previews are off (--images)")
+		return m.showError("image previews are off (--images)")
 	}
 	m.zoom = true
 	if zoom := m.requestZoom(); zoom != nil {
@@ -840,18 +904,36 @@ func (m *Model) toggleSelectedLike() tea.Cmd {
 	return setLike(m.requestContext(), c.accountID, accountID, post.ID, liked)
 }
 
+func (m *Model) copySelectedText() tea.Cmd {
+	post, ok := m.currentPost()
+	if !ok {
+		return nil
+	}
+	text := cleanText(post.Text)
+	if text == "" {
+		return m.showInfo("post has no text to copy")
+	}
+	if !m.clipboardOK {
+		return m.showError("clipboard unavailable")
+	}
+	if err := clip.WriteText(text); err != nil {
+		return m.showError("clipboard unavailable")
+	}
+	return m.showSuccess("post text copied")
+}
+
 func (m *Model) copySelectedLink() tea.Cmd {
 	post, ok := m.currentPost()
 	if !ok {
 		return nil
 	}
 	if !m.clipboardOK {
-		return m.showToast("clipboard unavailable")
+		return m.showError("clipboard unavailable")
 	}
 	if err := clip.WriteText(postURL(post)); err != nil {
-		return m.showToast("clipboard unavailable; open the post with o")
+		return m.showError("clipboard unavailable; open the post with o")
 	}
-	return m.showToast("link copied")
+	return m.showSuccess("link copied")
 }
 
 func (m *Model) moveAltText(delta int) {
@@ -996,9 +1078,9 @@ func (m Model) applyFeedPage(msg pageMsg) (tea.Model, tea.Cmd) {
 			if len(fresh) == 1 {
 				label = "post"
 			}
-			toast = m.showToast(fmt.Sprintf("%d new %s · g jumps to top", len(fresh), label))
+			toast = m.showInfo(fmt.Sprintf("%d new %s · g jumps to top", len(fresh), label))
 		} else {
-			toast = m.showToast("all caught up")
+			toast = m.showInfo("all caught up")
 		}
 	} else {
 		for _, post := range msg.page.Posts {

@@ -202,9 +202,55 @@ func (m *Model) requestColumnPreviews(c *column, posts []api.TimelinePost, width
 		if i == c.selected {
 			selectedChanged = true
 		}
-		cmds = append(cmds, fetchPreview(m.requestContext(), post.ID, post.Media[0], width, rows, m.imageMode, c.id))
+		cmds = append(cmds, fetchPreview(m.requestContext(), post.ID, post.Media[0], width, rows, m.imageMode, c.id, previewVariant(m.imageMode)))
+	}
+	if upgrade := m.maybeUpgradeSelectedPreview(); upgrade != nil {
+		cmds = append(cmds, upgrade)
 	}
 	return cmds, selectedChanged
+}
+
+// previewVariant picks the X media size inline previews download. Medium
+// (~960px) is plenty for a few dozen cells and several times lighter than
+// large; the selected post is refreshed to large once it holds still.
+func previewVariant(mode imageMode) string {
+	if mode == imageModeNative || mode == imageModeWezTerm {
+		return "medium"
+	}
+	return "small"
+}
+
+// maybeUpgradeSelectedPreview refreshes the selected post's preview at the
+// large variant once it is on screen, so the image being looked at is sharp
+// while neighbours keep the lighter medium payload. It is a no-op outside the
+// native renderers, while the post is loading, or when an upgrade is already
+// in flight.
+func (m *Model) maybeUpgradeSelectedPreview() tea.Cmd {
+	if m.imageMode != imageModeNative && m.imageMode != imageModeWezTerm {
+		return nil
+	}
+	post, ok := m.currentPost()
+	if !ok || len(post.Media) == 0 {
+		return nil
+	}
+	state, exists := m.previews[post.ID]
+	if !exists || state.loading || state.err != nil || state.upgrading || state.variant != "medium" {
+		return nil
+	}
+	width := max(12, columnContentWidth(m.width, 1)-4)
+	rows := min(16, max(3, m.cur().viewport.Height-5))
+	if m.mode == modeThread {
+		width = max(12, width-2*maxRailDepth)
+	} else {
+		_, count := m.visibleColumnRange()
+		width = max(12, columnContentWidth(m.width, count)-4)
+	}
+	if m.imageMode == imageModeNative {
+		width = min(width, len(kittyDiacritics))
+	}
+	state.upgrading = true
+	m.previews[post.ID] = state
+	return fetchPreview(m.requestContext(), post.ID, post.Media[0], width, rows, m.imageMode, m.cur().id, "large")
 }
 
 func batchPreviewCommands(cmds []tea.Cmd) tea.Cmd {
@@ -236,7 +282,7 @@ func (m *Model) requestZoom() tea.Cmd {
 		width = min(width, len(kittyDiacritics))
 		rows = min(rows, len(kittyDiacritics))
 	}
-	return fetchPreview(m.requestContext(), key, post.Media[0], width, rows, m.imageMode, m.cur().id)
+	return fetchPreview(m.requestContext(), key, post.Media[0], width, rows, m.imageMode, m.cur().id, "large")
 }
 
 func (m Model) zoomLoading() bool {
@@ -324,27 +370,20 @@ func abs(value int) int {
 // flight when the program stops cannot write a native PNG after
 // cleanupPreviews has already run, which would strand it in the temp dir for
 // the rest of a compose handoff.
-func fetchPreview(parent context.Context, postID string, media api.TimelineMedia, width, maxRows int, mode imageMode, colID int) tea.Cmd {
-	// Inline previews render at a few dozen cells, so the medium variant
-	// (960px on the long edge) is enough; the large variant costs several
-	// hundred kilobytes per image and only the zoom view benefits.
-	variant := "medium"
-	if strings.HasPrefix(postID, zoomKeyPrefix) {
-		variant = "large"
-	}
+func fetchPreview(parent context.Context, postID string, media api.TimelineMedia, width, maxRows int, mode imageMode, colID int, variant string) tea.Cmd {
 	return func() tea.Msg {
 		parsed, err := url.Parse(previewMediaURL(media.URL, mode, variant))
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: err}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 		}
 		if err := validateMediaURL(parsed); err != nil {
-			return previewMsg{postID: postID, colID: colID, err: err}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 		}
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: err}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 		}
 		req.Header.Set("User-Agent", "github.com/melqtx/xeet/terminal-image-preview")
 		client := &http.Client{
@@ -358,53 +397,53 @@ func fetchPreview(parent context.Context, postID string, media api.TimelineMedia
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("load image: %w", err)}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("load image: %w", err)}
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("load image: HTTP %d", resp.StatusCode)}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("load image: HTTP %d", resp.StatusCode)}
 		}
 		if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "image/") {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("media is not an image")}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("media is not an image")}
 		}
 		imageData, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewBytes+1))
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: err}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 		}
 		if len(imageData) > maxPreviewBytes {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("image is too large to preview")}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("image is too large to preview")}
 		}
 		config, _, err := image.DecodeConfig(bytes.NewReader(imageData))
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("decode image: %w", err)}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("decode image: %w", err)}
 		}
 		if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 50_000_000 {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("image dimensions are too large to preview")}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("image dimensions are too large to preview")}
 		}
 		decoded, _, err := image.Decode(bytes.NewReader(imageData))
 		if err != nil {
-			return previewMsg{postID: postID, colID: colID, err: fmt.Errorf("decode image: %w", err)}
+			return previewMsg{postID: postID, colID: colID, variant: variant, err: fmt.Errorf("decode image: %w", err)}
 		}
 		if mode == imageModeNative {
 			columns, rows := nativeCellSize(decoded.Bounds(), width, maxRows)
 			path, err := writePreviewPNG(downscaleForCells(decoded, columns, rows))
 			if err != nil {
-				return previewMsg{postID: postID, colID: colID, err: err}
+				return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 			}
 			return previewMsg{
 				postID: postID, colID: colID, nativePath: path, imageID: previewImageID(postID),
-				columns: columns, rows: rows,
+				columns: columns, rows: rows, variant: variant,
 			}
 		}
 		if mode == imageModeWezTerm {
 			columns, rows := nativeCellSize(decoded.Bounds(), width, maxRows)
 			encoded, err := encodePreviewPNG(downscaleForCells(decoded, columns, rows))
 			if err != nil {
-				return previewMsg{postID: postID, colID: colID, err: err}
+				return previewMsg{postID: postID, colID: colID, variant: variant, err: err}
 			}
-			return previewMsg{postID: postID, colID: colID, nativeData: encoded, columns: columns, rows: rows}
+			return previewMsg{postID: postID, colID: colID, nativeData: encoded, columns: columns, rows: rows, variant: variant}
 		}
-		return previewMsg{postID: postID, colID: colID, content: renderANSIImage(decoded, width, maxRows)}
+		return previewMsg{postID: postID, colID: colID, content: renderANSIImage(decoded, width, maxRows), variant: variant}
 	}
 }
 

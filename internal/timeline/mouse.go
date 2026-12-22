@@ -200,6 +200,14 @@ func (m *Model) clickMouse(event tea.MouseEvent) tea.Cmd {
 	if target < 0 {
 		return nil
 	}
+	// The action row is the last line of a post block: clicking it toggles
+	// the like directly, like clicking the heart in the web app.
+	if target < len(c.ends) && line == c.ends[target] {
+		if target != c.selected {
+			m.moveSelection(target)
+		}
+		return m.toggleSelectedLike()
+	}
 	if target == c.selected {
 		if m.mode == modeFeed {
 			return m.openSelectedThread()

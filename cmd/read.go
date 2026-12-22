@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -49,40 +48,10 @@ func init() {
 	rootCmd.AddCommand(readCmd)
 }
 
-// parseStatusTarget accepts a bare id or a status URL in the shapes the web
-// app and share sheets produce, and returns just the numeric id.
+// parseStatusTarget delegates to the api parser so the CLI and the MCP tool
+// accept exactly the same URL shapes.
 func parseStatusTarget(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if isDigits(raw) {
-		return raw, nil
-	}
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("parse %q: %w", raw, err)
-	}
-	host := strings.ToLower(parsed.Hostname())
-	host = strings.TrimPrefix(host, "www.")
-	if host != "x.com" && host != "twitter.com" && host != "mobile.x.com" && host != "mobile.twitter.com" {
-		return "", fmt.Errorf("%q is not an x.com or twitter.com status URL", raw)
-	}
-	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	for i, segment := range segments {
-		if segment != "status" && segment != "statuses" {
-			continue
-		}
-		if i+1 >= len(segments) {
-			return "", fmt.Errorf("status URL %q has no post id after /status", raw)
-		}
-		id := segments[i+1]
-		if !isDigits(id) {
-			return "", fmt.Errorf("status URL %q has a non-numeric post id %q", raw, id)
-		}
-		return id, nil
-	}
-	return "", fmt.Errorf("status URL %q is missing a /status/<id> segment", raw)
+	return api.ParseStatusTarget(raw)
 }
 
 func runRead(cmd *cobra.Command, args []string) error {
@@ -133,8 +102,17 @@ func runRead(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(out, "the post is gone, private, or the id is wrong")
 		return nil
 	}
+	// Ancestors first: a shared URL is often a reply, and the post only reads
+	// correctly under the chain it answers.
+	for _, ancestor := range conversation.Ancestors {
+		printPostText(out, ancestor.TimelinePost, 0, "↰ ")
+	}
 	for _, post := range conversation.Posts {
-		printPostText(out, post.TimelinePost, post.Depth)
+		marker := ""
+		if post.Depth > 0 {
+			marker = "↳ "
+		}
+		printPostText(out, post.TimelinePost, post.Depth, marker)
 	}
 	if conversation.Cursor != "" {
 		fmt.Fprintf(out, "\nmore replies available: fetch again with --pages %d (or use --json and the cursor)\n", readPages+1)
@@ -176,14 +154,13 @@ func fetchConversation(ctx context.Context, client tweetDetailClient, tweetID st
 }
 
 // printPostText renders one post as an agent-friendly block: a citable header
-// line, the text, engagement, and media links.
-func printPostText(out interface{ Write([]byte) (int, error) }, post api.TimelinePost, depth int) {
+// line, the text, engagement, and media links. marker prefixes the header for
+// posts outside the plain reply tree (↳ replies, ↰ ancestor context).
+func printPostText(out interface{ Write([]byte) (int, error) }, post api.TimelinePost, depth int, marker string) {
 	indent := strings.Repeat("  ", depth)
-	header := fmt.Sprintf("%s%s (@%s) · %s · https://x.com/%s/status/%s",
-		indent, displayNameOrSomeone(post), post.Handle, stamp(post.CreatedAt), post.Handle, post.ID)
-	if depth > 0 {
-		header = indent + "↳ " + strings.TrimSpace(header)
-	}
+	header := fmt.Sprintf("%s (@%s) · %s · https://x.com/%s/status/%s",
+		displayNameOrSomeone(post), post.Handle, stamp(post.CreatedAt), post.Handle, post.ID)
+	header = indent + marker + header
 	fmt.Fprintln(out, header)
 	if strings.TrimSpace(post.Text) != "" {
 		for _, line := range strings.Split(post.Text, "\n") {

@@ -184,6 +184,8 @@ func NewWebClient(cfg *config.Config) *WebClient {
 		"UnfavoriteTweet":             cfg.UnfavoriteTweetQID,
 		"Viewer":                      cfg.ViewerQID,
 		"TweetDetail":                 cfg.TweetDetailQID,
+		"UserByScreenName":            cfg.UserByScreenNameQID,
+		"UserTweets":                  cfg.UserTweetsQID,
 	}
 	qid := operationQIDs["CreateTweet"]
 	if qid == "" {
@@ -267,6 +269,10 @@ func (c *WebClient) ApplyRefreshedQueryIDs(cfg *config.Config) bool {
 			cfg.ViewerQID = qid
 		case "TweetDetail":
 			cfg.TweetDetailQID = qid
+		case "UserByScreenName":
+			cfg.UserByScreenNameQID = qid
+		case "UserTweets":
+			cfg.UserTweetsQID = qid
 		}
 	}
 	return true

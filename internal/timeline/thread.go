@@ -8,6 +8,7 @@ package timeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/melqtx/xeet/pkg/api"
@@ -41,6 +42,59 @@ func (m *Model) requestThread(cursor string, more bool) tea.Cmd {
 	c := m.cur()
 	c.threadSeq++
 	return fetchThread(m.requestContext(), c.accountID, c.threadRootID, cursor, more, c.threadSeq, c.id)
+}
+
+// threadWatchInterval is how often an open thread re-reads its first page
+// silently to notice new replies. Applying them is left to R, so a watch hit
+// never moves what the user is reading.
+const threadWatchInterval = 30 * time.Second
+
+type threadWatchTickMsg struct {
+	colID  int
+	rootID string
+}
+
+func threadWatchTick(colID int, rootID string) tea.Cmd {
+	return tea.Tick(threadWatchInterval, func(time.Time) tea.Msg {
+		return threadWatchTickMsg{colID: colID, rootID: rootID}
+	})
+}
+
+type threadProbeMsg struct {
+	colID  int
+	rootID string
+	ids    map[string]bool
+	err    error
+}
+
+// probeThread fetches the first page of a thread without touching the
+// displayed state, so the watch can compare it against what is on screen.
+func probeThread(parent context.Context, accountID, tweetID string, colID int) tea.Cmd {
+	return func() tea.Msg {
+		mgr, err := openRequestConfigManager()
+		if err != nil {
+			return threadProbeMsg{colID: colID, rootID: tweetID, err: err}
+		}
+		cfg, err := loadRequestConfig(mgr, accountID)
+		if err != nil {
+			return threadProbeMsg{colID: colID, rootID: tweetID, err: err}
+		}
+		ctx, cancel := context.WithTimeout(parent, 40*time.Second)
+		defer cancel()
+		client := api.NewWebClient(cfg)
+		page, err := client.FetchTweetDetail(ctx, tweetID, "", 40)
+		if client.ApplyRefreshedQueryIDs(cfg) {
+			_ = mgr.SaveQueryIDs(cfg)
+		}
+		msg := threadProbeMsg{colID: colID, rootID: tweetID, err: err}
+		if err == nil && page != nil {
+			msg.ids = make(map[string]bool, len(page.Posts))
+			for _, post := range page.Posts {
+				msg.ids[post.ID] = true
+			}
+		}
+		return msg
+	}
 }
 
 func (m Model) applyThreadPage(msg threadMsg, repaint bool) (tea.Model, tea.Cmd) {
@@ -83,6 +137,12 @@ func (m Model) applyThreadPage(msg threadMsg, repaint bool) (tea.Model, tea.Cmd)
 	}
 	c.threadPosts = merged
 	c.normalizeThreadDepths()
+	if len(msg.page.Ancestors) > 0 {
+		// Continuation pages may omit the parent chain, so an empty list
+		// leaves what the first page supplied in place.
+		c.threadAncestors = msg.page.Ancestors
+	}
+	c.threadWatchSeen = 0
 	c.threadCursor = msg.page.Cursor
 	c.selected = indexOfConversationPost(c.threadPosts, selectedID)
 	if c.selected < 0 {
@@ -182,9 +242,42 @@ func (m Model) updateThread(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyPreview(msg)
 	case actionMsg:
 		if msg.err != nil {
-			return m, m.showToast(msg.err.Error())
+			return m, m.showError(msg.err.Error())
 		}
-		return m, m.showToast(msg.message)
+		return m, m.showSuccess(msg.message)
+	case threadWatchTickMsg:
+		if m.mode != modeThread || msg.colID != m.cur().id || msg.rootID != m.cur().threadRootID {
+			return m, nil
+		}
+		c := m.cur()
+		next := threadWatchTick(c.id, c.threadRootID)
+		if c.threadLoading || c.threadMore || c.threadErr != nil {
+			return m, next
+		}
+		return m, tea.Batch(probeThread(m.requestContext(), c.accountID, c.threadRootID, c.id), next)
+	case threadProbeMsg:
+		c := m.cur()
+		if m.mode != modeThread || msg.colID != c.id || msg.rootID != c.threadRootID ||
+			msg.err != nil || msg.ids == nil {
+			return m, nil
+		}
+		known := make(map[string]bool, len(c.threadPosts))
+		for _, post := range c.threadPosts {
+			known[post.ID] = true
+		}
+		fresh := 0
+		for id := range msg.ids {
+			if !known[id] {
+				fresh++
+			}
+		}
+		// Toast only when the count grows: the same pending replies would
+		// otherwise re-toast every watch tick until the user refreshes.
+		if fresh > 0 && fresh > c.threadWatchSeen {
+			c.threadWatchSeen = fresh
+			return m, m.showInfo(fmt.Sprintf("%d new replies · R to refresh", fresh))
+		}
+		return m, nil
 	case tea.MouseMsg:
 		// The thread view renders the same post blocks, so it gets the same
 		// pointer interactions as the feed.
@@ -203,6 +296,7 @@ func (m Model) updateThread(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cur().selected = m.cur().feedSelected
 		m.cur().threadSeq++
 		m.cur().threadRootID = ""
+		m.cur().threadAncestors = nil
 		m.cur().expanded = false
 		m.cur().threadLoading = false
 		m.cur().threadMore = false

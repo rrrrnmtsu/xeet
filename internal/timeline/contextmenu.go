@@ -19,10 +19,23 @@ type menuItem struct {
 
 // contextMenuItems builds the action list for the post the pointer is on.
 // The feed and the thread expose different enter semantics, so the menu does
-// too.
+// too, and items a post cannot use (image actions on a text-only post) are
+// left out instead of sitting there doing nothing.
 func (m Model) contextMenuItems() []menuItem {
-	if m.mode == modeThread {
+	post, hasPost := m.currentPost()
+	hasMedia := hasPost && len(post.Media) > 0
+	media := func() []menuItem {
+		if !hasMedia {
+			return nil
+		}
 		return []menuItem{
+			{label: "zoom image", hint: "i", run: func(m *Model) tea.Cmd { return m.zoomSelected() }},
+			{label: "image alt text", hint: "A", run: func(m *Model) tea.Cmd { return m.showAltText() }},
+		}
+	}
+	copyText := menuItem{label: "copy post text", hint: "c", run: func(m *Model) tea.Cmd { return m.copySelectedText() }}
+	if m.mode == modeThread {
+		items := []menuItem{
 			{label: m.expandLabel(), hint: "enter", run: func(m *Model) tea.Cmd {
 				return m.toggleExpanded()
 			}},
@@ -35,13 +48,14 @@ func (m Model) contextMenuItems() []menuItem {
 				return nil
 			}},
 			{label: m.likeLabel(), hint: "l", run: func(m *Model) tea.Cmd { return m.toggleSelectedLike() }},
+			copyText,
 			{label: "open in browser", hint: "o", run: func(m *Model) tea.Cmd { return m.openSelected() }},
-			{label: "zoom image", hint: "i", run: func(m *Model) tea.Cmd { return m.zoomSelected() }},
-			{label: "image alt text", hint: "A", run: func(m *Model) tea.Cmd { return m.showAltText() }},
-			{label: "copy link", hint: "y", run: func(m *Model) tea.Cmd { return m.copySelectedLink() }},
 		}
+		items = append(items, media()...)
+		items = append(items, menuItem{label: "copy link", hint: "y", run: func(m *Model) tea.Cmd { return m.copySelectedLink() }})
+		return items
 	}
-	return []menuItem{
+	items := []menuItem{
 		{label: "open replies", hint: "enter", run: func(m *Model) tea.Cmd {
 			return m.openSelectedThread()
 		}},
@@ -57,11 +71,12 @@ func (m Model) contextMenuItems() []menuItem {
 			return nil
 		}},
 		{label: m.likeLabel(), hint: "l", run: func(m *Model) tea.Cmd { return m.toggleSelectedLike() }},
+		copyText,
 		{label: "open in browser", hint: "o", run: func(m *Model) tea.Cmd { return m.openSelected() }},
-		{label: "zoom image", hint: "i", run: func(m *Model) tea.Cmd { return m.zoomSelected() }},
-		{label: "image alt text", hint: "A", run: func(m *Model) tea.Cmd { return m.showAltText() }},
-		{label: "copy link", hint: "y", run: func(m *Model) tea.Cmd { return m.copySelectedLink() }},
 	}
+	items = append(items, media()...)
+	items = append(items, menuItem{label: "copy link", hint: "y", run: func(m *Model) tea.Cmd { return m.copySelectedLink() }})
+	return items
 }
 
 func (m Model) expandLabel() string {

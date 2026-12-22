@@ -220,7 +220,7 @@ func (s *Server) Run(ctx context.Context) error {
 // ToolNames is the complete set of tools a server registers, in order.
 // Passing allowWrite mirrors what New would register for that setting.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolSearchPosts, ToolGetBookmarks, ToolSessionHealth}
+	names := []string{ToolSearchPosts, ToolGetBookmarks, ToolGetPost, ToolSessionHealth}
 	if allowWrite {
 		names = append(names, ToolPostPost, ToolSetLike)
 	}
@@ -232,13 +232,13 @@ func ToolNames(allowWrite bool) []string {
 // one to believe.
 func titleFor(allowWrite bool) string {
 	if allowWrite {
-		return "xeet (X search, bookmarks, posting and likes)"
+		return "xeet (X search, bookmarks, threads, posting and likes)"
 	}
-	return "xeet (X search and bookmarks, read-only)"
+	return "xeet (X search, bookmarks and thread reading, read-only)"
 }
 
 func instructionsFor(allowWrite bool) string {
-	base := "Access to X (Twitter) through a saved browser session: search posts, list the account's bookmarks, and check that the session still works. "
+	base := "Access to X (Twitter) through a saved browser session: search posts, list the account's bookmarks, read a post and its replies, and check that the session still works. "
 	if allowWrite {
 		base += "This server can also post (including replies) and like or unlike a post, as the allowed account. " +
 			"It cannot repost, quote, bookmark, follow, or send messages, and it never posts media. " +
@@ -278,6 +278,14 @@ func (s *Server) register() {
 			"Returns id, URL, text, author, created_at, and reaction counts. Use next_cursor to page.",
 		Annotations: readOnly(),
 	}, s.handleBookmarks)
+	sdk.AddTool(s.mcp, &sdk.Tool{
+		Name:  ToolGetPost,
+		Title: "Read an X post and its replies",
+		Description: "Read one X (Twitter) post by numeric id or status URL (https://x.com/<handle>/status/<id>), together with the replies X returns for it " +
+			"and the parent chain the post answers when X includes it. Returns the focal post, ancestors, and replies (each with depth). " +
+			"Use this when a user shares an X link; fetched live at call time.",
+		Annotations: readOnly(),
+	}, s.handleGetPost)
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:  ToolSessionHealth,
 		Title: "Check X session health",

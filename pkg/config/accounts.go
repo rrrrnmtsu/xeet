@@ -32,6 +32,8 @@ func configFromFile(fc *fileConfig) *Config {
 		UnfavoriteTweetQID:             fc.UnfavoriteTweetQID,
 		ViewerQID:                      fc.ViewerQID,
 		TweetDetailQID:                 fc.TweetDetailQID,
+		UserByScreenNameQID:            fc.UserByScreenNameQID,
+		UserTweetsQID:                  fc.UserTweetsQID,
 		Theme:                          fc.Theme,
 		Columns:                        append([]string(nil), fc.Columns...),
 		SessionBrowser:                 fc.SessionBrowser,

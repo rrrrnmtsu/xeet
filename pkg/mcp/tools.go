@@ -10,12 +10,15 @@ import (
 
 	"github.com/melqtx/xeet/pkg/api"
 	"github.com/melqtx/xeet/pkg/config"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Tool names are part of the contract clients pin their allowlists to.
 const (
 	ToolSearchPosts   = "search_x_posts"
 	ToolGetBookmarks  = "get_x_bookmarks"
+	ToolGetPost       = "get_x_post"
 	ToolSessionHealth = "get_x_session_health"
 )
 
@@ -54,6 +57,41 @@ type BookmarksInput struct {
 type HealthInput struct {
 	AccountID      string `json:"account_id,omitempty" jsonschema:"Saved account to check: a numeric X user id or @handle. Optional only when the server allows exactly one account."`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Upper bound for the live check, 1-60 seconds. Default 15."`
+}
+
+type GetPostInput struct {
+	PostID         string `json:"post_id" jsonschema:"The post to read: a numeric X post id or a full x.com/twitter.com status URL (https://x.com/<handle>/status/<id>)."`
+	AccountID      string `json:"account_id,omitempty" jsonschema:"Saved account to read as: a numeric X user id or @handle. Must be one the server allows. Optional only when the server allows exactly one account."`
+	Pages          int    `json:"pages,omitempty" jsonschema:"Continuation pages of replies to fetch, 1-5. Default 1."`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Upper bound for the whole call, 1-60 seconds. Default is the server's configured timeout (30s)."`
+}
+
+// ThreadReply is one reply in a get_x_post conversation, with its depth
+// relative to the focal post (direct replies are depth 1).
+type ThreadReply struct {
+	Post
+	Depth int `json:"depth"`
+}
+
+// ThreadResult is the output of get_x_post: the focal post, the parent chain
+// it answers (when X provides it), and the replies X returned for it.
+type ThreadResult struct {
+	Status        string        `json:"status"`
+	Tool          string        `json:"tool"`
+	Source        string        `json:"source"`
+	Freshness     string        `json:"freshness"`
+	AccountID     string        `json:"account_id"`
+	AccountHandle string        `json:"account_handle,omitempty"`
+	FetchedAt     string        `json:"fetched_at"`
+	PostID        string        `json:"post_id"`
+	Post          *Post         `json:"post"`
+	Ancestors     []Post        `json:"ancestors"`
+	Replies       []ThreadReply `json:"replies"`
+	PagesFetched  int           `json:"pages_fetched"`
+	HasMore       bool          `json:"has_more"`
+	NextCursor    *string       `json:"next_cursor"`
+	Note          string        `json:"note,omitempty"`
+	Error         *Failure      `json:"error,omitempty"`
 }
 
 type Author struct {
@@ -423,6 +461,121 @@ func (s *Server) runPosts(ctx context.Context, tool, source, query string, in po
 		result.Complete = true
 	}
 	return result
+}
+
+func (s *Server) runGetPost(ctx context.Context, in GetPostInput) ThreadResult {
+	result := ThreadResult{
+		Tool:      ToolGetPost,
+		Source:    "x.com TweetDetail (live)",
+		Freshness: "live",
+		FetchedAt: s.now().UTC().Format(time.RFC3339),
+		Ancestors: []Post{},
+		Replies:   []ThreadReply{},
+	}
+	fail := func(f *Failure) ThreadResult {
+		result.Status = StatusError
+		result.Error = f
+		return result
+	}
+	postID, err := api.ParseStatusTarget(in.PostID)
+	if err != nil {
+		return fail(failf(CodeInvalidArgument, err.Error()))
+	}
+	result.PostID = postID
+	pages := in.Pages
+	if pages == 0 {
+		pages = 1
+	}
+	if pages < 1 || pages > 5 {
+		return fail(failf(CodeInvalidArgument, "pages must be between 1 and 5"))
+	}
+	timeout, f := s.callTimeout(in.TimeoutSeconds, s.timeout)
+	if f != nil {
+		return fail(f)
+	}
+	acct, f := s.resolveAccount(in.AccountID)
+	if f != nil {
+		return fail(f)
+	}
+	result.AccountID = acct.UserID
+	result.AccountHandle = acct.Handle
+
+	release, f := s.acquire(ctx)
+	if f != nil {
+		return fail(f)
+	}
+	defer release()
+
+	session, _, f := s.openSession(acct)
+	if f != nil {
+		return fail(f)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Walk continuation pages, deduplicating repeats the way the CLI's
+	// 'xeet read --pages' does.
+	var focal *Post
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 0; page < pages; page++ {
+		conversation, err := session.FetchTweetDetail(ctx, postID, cursor, 40)
+		if err != nil {
+			if page == 0 {
+				return fail(classify(err))
+			}
+			result.Note = joinNotes(result.Note, fmt.Sprintf("page %d failed: %s", page+1, classify(err).Message))
+			break
+		}
+		result.PagesFetched++
+		for _, cp := range conversation.Posts {
+			if seen[cp.ID] {
+				continue
+			}
+			seen[cp.ID] = true
+			if cp.ID == postID {
+				converted := convertPost(cp.TimelinePost)
+				focal = &converted
+				continue
+			}
+			result.Replies = append(result.Replies, ThreadReply{Post: convertPost(cp.TimelinePost), Depth: cp.Depth})
+		}
+		if len(conversation.Ancestors) > 0 && len(result.Ancestors) == 0 {
+			for _, ancestor := range conversation.Ancestors {
+				result.Ancestors = append(result.Ancestors, convertPost(ancestor.TimelinePost))
+			}
+		}
+		cursor = conversation.Cursor
+		if cursor == "" {
+			break
+		}
+	}
+	if cursor != "" {
+		result.HasMore = true
+		result.Note = joinNotes(result.Note, "X has more replies for this post; call again with a higher pages value to read further")
+	}
+	result.Post = focal
+	switch {
+	case focal == nil:
+		result.Status = StatusEmpty
+	case result.Note != "":
+		result.Status = StatusPartial
+	default:
+		result.Status = StatusOK
+	}
+	return result
+}
+
+func (s *Server) handleGetPost(ctx context.Context, _ *sdk.CallToolRequest, in GetPostInput) (*sdk.CallToolResult, ThreadResult, error) {
+	started := s.now()
+	result := s.runGetPost(ctx, in)
+	attrs := []any{"tool", result.Tool, "status", result.Status, "account", result.AccountID,
+		"post_id", result.PostID, "replies", len(result.Replies), "duration_ms", s.now().Sub(started).Milliseconds()}
+	if result.Error != nil {
+		attrs = append(attrs, "code", result.Error.Code)
+	}
+	s.logger.Info("tool call", attrs...)
+	return toolResult(result.Status, result), result, nil
 }
 
 func createdRange(posts []Post) (newest, oldest *string) {

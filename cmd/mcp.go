@@ -40,14 +40,15 @@ var (
 	mcpCallText    string
 	mcpCallPostID  string
 	mcpCallReplyTo string
+	mcpCallPages   int
 	mcpCallUnlike  bool
 )
 
 var mcpCmd = &cobra.Command{
 	Use:   "mcp",
 	Short: "serve read-only X search and bookmarks over the Model Context Protocol",
-	Long: `xeet mcp exposes three read-only tools (search_x_posts, get_x_bookmarks,
-get_x_session_health) to MCP clients such as ChatGPT, Claude, or an editor.
+	Long: `xeet mcp exposes four read-only tools (search_x_posts, get_x_bookmarks,
+get_x_post, get_x_session_health) to MCP clients such as ChatGPT, Claude, or an editor.
 
 Only accounts named with --allow-account (or ` + allowedAccountsEnv + `) can be
 reached; there is no fallback to the active account.
@@ -61,6 +62,7 @@ here and cannot be reached from MCP.`,
   xeet mcp tools --allow-account @alice                 # what a client would see
   xeet mcp call get_x_session_health --allow-account @alice
   xeet mcp call search_x_posts --allow-account @alice --query "go tui" --limit 5
+  xeet mcp call get_x_post --allow-account @alice --post-id 1234567890 --pages 2
   xeet mcp call post_x_post --allow-account @alice --allow-write --text "hello"`,
 }
 
@@ -106,6 +108,7 @@ func init() {
 			"writes allowed per rolling hour across the process (default 10)")
 	}
 	mcpCallCmd.Flags().StringVar(&mcpCallQuery, "query", "", "search query (search_x_posts)")
+	mcpCallCmd.Flags().IntVar(&mcpCallPages, "pages", 0, "pages argument, 1-5 (get_x_post)")
 	mcpCallCmd.Flags().StringVar(&mcpCallAccount, "account", "", "account_id argument (handle or user id)")
 	mcpCallCmd.Flags().IntVar(&mcpCallLimit, "limit", 0, "limit argument, 1-100 (default 20)")
 	mcpCallCmd.Flags().StringVar(&mcpCallCursor, "cursor", "", "cursor argument from a previous result")
@@ -250,6 +253,9 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	}
 	if mcpCallPostID != "" {
 		arguments["post_id"] = mcpCallPostID
+	}
+	if mcpCallPages != 0 {
+		arguments["pages"] = mcpCallPages
 	}
 	if mcpCallReplyTo != "" {
 		arguments["reply_to_id"] = mcpCallReplyTo

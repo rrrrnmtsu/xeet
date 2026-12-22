@@ -19,6 +19,7 @@ import (
 type Session interface {
 	FetchSearchTimeline(ctx context.Context, query, cursor string, count int) (*api.TimelinePage, error)
 	FetchBookmarks(ctx context.Context, cursor string, count int) (*api.TimelinePage, error)
+	FetchTweetDetail(ctx context.Context, tweetID, cursor string, count int) (*api.ConversationPage, error)
 	FetchViewer(ctx context.Context) (*api.Account, error)
 }
 
