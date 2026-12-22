@@ -63,6 +63,7 @@ scrolling the timeline by hand, the TUI is still the better surface:
 ```bash
 xeet search "go bubbletea" --latest
 xeet bookmarks --limit 40          # the active account's bookmarks
+xeet list 1234567890               # a list's timeline (id or /i/lists/ URL)
 ```
 
 ## Profiles

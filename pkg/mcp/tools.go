@@ -154,14 +154,15 @@ type Metrics struct {
 }
 
 type Post struct {
-	ID          string  `json:"id"`
-	URL         string  `json:"url"`
-	Text        string  `json:"text"`
-	Author      Author  `json:"author"`
-	CreatedAt   *string `json:"created_at"`
-	Metrics     Metrics `json:"metrics"`
-	MediaCount  int     `json:"media_count"`
-	InReplyToID string  `json:"in_reply_to_id,omitempty"`
+	ID          string          `json:"id"`
+	URL         string          `json:"url"`
+	Text        string          `json:"text"`
+	Author      Author          `json:"author"`
+	CreatedAt   *string         `json:"created_at"`
+	Metrics     Metrics         `json:"metrics"`
+	MediaCount  int             `json:"media_count"`
+	InReplyToID string          `json:"in_reply_to_id,omitempty"`
+	Quoted      *api.QuotedPost `json:"quoted,omitempty"`
 }
 
 // PostsResult is the shared output of search_x_posts and get_x_bookmarks.
@@ -295,6 +296,7 @@ func convertPost(p api.TimelinePost) Post {
 		Author:      Author{Name: p.AuthorName, Handle: p.Handle},
 		MediaCount:  p.MediaCount,
 		InReplyToID: p.InReplyToID,
+		Quoted:      p.Quoted,
 	}
 	if p.Handle != "" {
 		post.Author.URL = "https://x.com/" + p.Handle

@@ -33,7 +33,7 @@ func (m Model) contextMenuItems() []menuItem {
 			{label: "image alt text", hint: "A", run: func(m *Model) tea.Cmd { return m.showAltText() }},
 		}
 	}
-	copyText := menuItem{label: "copy post text", hint: "c", run: func(m *Model) tea.Cmd { return m.copySelectedText() }}
+	copyText := menuItem{label: "copy post text", hint: "C", run: func(m *Model) tea.Cmd { return m.copySelectedText() }}
 	if m.mode == modeThread {
 		var items []menuItem
 		if len(m.cur().threadAncestors) > 0 {

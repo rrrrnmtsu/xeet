@@ -49,11 +49,22 @@ type TimelinePost struct {
 	// Links carries the t.co → real URL pairs from the post's entities, so
 	// callers that reprint the text can hand out readable destinations.
 	Links []TimelineLink `json:"links,omitempty"`
+	// Quoted is the post this one quote-tweets, when present.
+	Quoted *QuotedPost `json:"quoted,omitempty"`
 }
 
 type TimelinePage struct {
 	Posts  []TimelinePost `json:"posts"`
 	Cursor string         `json:"cursor,omitempty"`
+}
+
+// QuotedPost is the post a quote tweet embeds, flattened to the fields a
+// reader needs to make sense of the quote.
+type QuotedPost struct {
+	ID         string `json:"id"`
+	AuthorName string `json:"author_name"`
+	Handle     string `json:"handle"`
+	Text       string `json:"text"`
 }
 
 // TimelineLink is one URL X shortened to a t.co link inside the post text.
@@ -507,7 +518,66 @@ func parseTimelineItem(item map[string]any) (TimelinePost, bool) {
 	if post.Handle == "" {
 		post.Handle, _ = userLegacy["screen_name"].(string)
 	}
+	post.Quoted = parseQuotedPost(result)
 	return post, true
+}
+
+// parseQuotedPost reads the embedded quoted tweet from either response shape:
+// classic nests it under quoted_status_result, x-web under
+// quoted_tweet_results; the inner tweet uses the same classic/x-web split
+// the outer parser handles.
+func parseQuotedPost(result map[string]any) *QuotedPost {
+	var quoted map[string]any
+	for _, key := range []string{"quoted_status_result", "quoted_tweet_results"} {
+		if node, ok := result[key].(map[string]any); ok {
+			quoted = node
+			break
+		}
+	}
+	if quoted == nil {
+		return nil
+	}
+	inner, _ := quoted["result"].(map[string]any)
+	if inner == nil {
+		return nil
+	}
+	if nested, ok := inner["tweet"].(map[string]any); ok {
+		inner = nested
+	}
+	id, _ := inner["rest_id"].(string)
+	legacy, _ := inner["legacy"].(map[string]any)
+	details, _ := inner["details"].(map[string]any)
+	text, _ := legacy["full_text"].(string)
+	if text == "" {
+		text, _ = details["full_text"].(string)
+	}
+	if note, ok := inner["note_tweet"].(map[string]any); ok {
+		if noteResults, ok := note["note_tweet_results"].(map[string]any); ok {
+			if noteResult, ok := noteResults["result"].(map[string]any); ok {
+				if longText, ok := noteResult["text"].(string); ok && longText != "" {
+					text = longText
+				}
+			}
+		}
+	}
+	if id == "" && text == "" {
+		return nil
+	}
+	quotedPost := &QuotedPost{ID: id, Text: html.UnescapeString(text)}
+	innerCore, _ := inner["core"].(map[string]any)
+	innerUsers, _ := innerCore["user_results"].(map[string]any)
+	innerUser, _ := innerUsers["result"].(map[string]any)
+	innerUserCore, _ := innerUser["core"].(map[string]any)
+	innerUserLegacy, _ := innerUser["legacy"].(map[string]any)
+	quotedPost.AuthorName, _ = innerUserCore["name"].(string)
+	quotedPost.Handle, _ = innerUserCore["screen_name"].(string)
+	if quotedPost.AuthorName == "" {
+		quotedPost.AuthorName, _ = innerUserLegacy["name"].(string)
+	}
+	if quotedPost.Handle == "" {
+		quotedPost.Handle, _ = innerUserLegacy["screen_name"].(string)
+	}
+	return quotedPost
 }
 
 func intValue(value any) int {

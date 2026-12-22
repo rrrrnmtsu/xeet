@@ -185,6 +185,10 @@ func printPostText(out interface{ Write([]byte) (int, error) }, post api.Timelin
 			fmt.Fprintln(out, indent+"  "+expandLinks(line, post.Links))
 		}
 	}
+	if post.Quoted != nil {
+		quotedText := strings.Join(strings.Fields(post.Quoted.Text), " ")
+		fmt.Fprintf(out, "%s  ↪ quoting @%s: %s\n", indent, post.Quoted.Handle, quotedText)
+	}
 	for _, media := range post.Media {
 		label := media.Type
 		if label == "" {

@@ -14,6 +14,9 @@ get_x_user(handle, account_id?, limit?, pages?, cursor?, timeout_seconds?)
 get_x_session_health(account_id?, timeout_seconds?)
 ```
 
+Posts returned by the read tools carry a `quoted` object (id, author, text)
+when they quote-tweet another post.
+
 `get_x_post` takes a numeric post id or a full x.com/twitter.com status URL
 and returns the focal post, the parent chain it answers (`ancestors`), and
 the replies X returned (`replies`, each with `depth`). `pages` (1-5) walks
