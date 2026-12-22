@@ -111,6 +111,11 @@ type Model struct {
 	wheelPending      map[int]int
 	wheelFlushQueued  bool
 	wheelFlushSeq     int
+	menu              bool
+	menuItems         []menuItem
+	menuSel           int
+	menuX, menuY      int
+	menuW, menuH      int
 	colSel            int
 	colmanAdding      bool
 	colmanKindSel     int
@@ -438,6 +443,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// mid-burst still has to release the queued flush, or the scheduled
 		// flag would stay stuck and later bursts would never apply.
 		return m, m.applyWheelFlush(flush)
+	}
+	if m.menu {
+		// The open menu takes priority over overlays and the modes beneath
+		// it, but background results still flow through to their handlers.
+		switch msg := msg.(type) {
+		case tea.KeyMsg:
+			return m.updateContextMenuKey(msg)
+		case tea.MouseMsg:
+			return m.handleMenuMouse(tea.MouseEvent(msg))
+		}
 	}
 	if loaded, ok := msg.(accountsLoadedMsg); ok {
 		if loaded.err == nil {

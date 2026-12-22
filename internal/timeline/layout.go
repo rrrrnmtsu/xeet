@@ -51,14 +51,17 @@ func (l columnLayout) columnAt(x int) int {
 	return -1
 }
 
-// postAtLine finds the post occupying a content line, or -1. The gap line
-// between two posts belongs to the post above it, because ends and starts are
-// exactly adjacent.
-func postAtLine(starts, ends []int, line int) int {
+// postAtLine finds the post occupying a content line, or -1. The blank
+// separator line between two posts belongs to the post above it, so clicks
+// and wheel events on the gap still land somewhere.
+func postAtLine(starts []int, line int) int {
+	target := -1
 	for i := range starts {
-		if line >= starts[i] && line <= ends[i] {
-			return i
+		if starts[i] <= line {
+			target = i
+			continue
 		}
+		break
 	}
-	return -1
+	return target
 }

@@ -180,6 +180,25 @@ func TestWheelBurstCoalescesIntoOneFlush(t *testing.T) {
 	}
 }
 
+func TestClickOnGapLineStillSelects(t *testing.T) {
+	// The blank separator row between two posts belongs to the post above:
+	// clicks and wheel events landing there must not be swallowed.
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 6)
+	layout := m.layout()
+	gap := layout.top + m.cur().ends[0] + 1 // the blank row under post 0
+	m = update(t, m, mouseClick(layout.left+5, gap))
+	if m.cur().selected != 0 {
+		t.Fatalf("gap click selected %d, want post 0", m.cur().selected)
+	}
+	m = update(t, m, mouseRight(layout.left+5, gap))
+	if !m.menu {
+		t.Fatal("right click on the gap did not open the menu")
+	}
+}
+
 func TestMouseToggleKey(t *testing.T) {
 	m := New()
 	if !m.mouseOn {
