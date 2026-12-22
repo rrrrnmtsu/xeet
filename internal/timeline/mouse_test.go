@@ -141,12 +141,42 @@ func TestWheelScrollsHoveredColumn(t *testing.T) {
 	layout := m.layout()
 	x := layout.left + (layout.width + layout.gutter) + 2 // over the second pane
 	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelDown))
+	if m.cur().selected != 0 {
+		t.Fatalf("wheel applied before its flush tick: selected=%d", m.cur().selected)
+	}
+	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
 	if m.focus != 1 || m.cur().selected != 1 {
-		t.Fatalf("wheel down: focus=%d selected=%d", m.focus, m.cur().selected)
+		t.Fatalf("flush: focus=%d selected=%d", m.focus, m.cur().selected)
 	}
 	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelUp))
+	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
 	if m.cur().selected != 0 {
 		t.Fatalf("wheel up did not return: selected=%d", m.cur().selected)
+	}
+}
+
+func TestWheelBurstCoalescesIntoOneFlush(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 10)
+	// Five down events within one burst window: the accumulated delta
+	// applies once, so the cursor lands five posts down without five
+	// relayouts in between.
+	for i := 0; i < 5; i++ {
+		m = update(t, m, mouseWheel(20, 10, tea.MouseButtonWheelDown))
+	}
+	if !m.wheelFlushQueued || m.wheelPending[m.cur().id] != 5 {
+		t.Fatalf("pending=%v queued=%v", m.wheelPending, m.wheelFlushQueued)
+	}
+	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
+	if m.cur().selected != 5 {
+		t.Fatalf("selected=%d, want 5 after the burst", m.cur().selected)
+	}
+	// A stale flush (already consumed) must not move anything again.
+	m = update(t, m, wheelFlushMsg{seq: m.wheelFlushSeq})
+	if m.cur().selected != 5 {
+		t.Fatalf("stale flush moved the cursor: selected=%d", m.cur().selected)
 	}
 }
 

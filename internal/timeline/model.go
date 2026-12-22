@@ -108,10 +108,14 @@ type Model struct {
 	mode              mode
 	replyReturn       mode
 	mouseOn           bool
+	wheelPending      map[int]int
+	wheelFlushQueued  bool
+	wheelFlushSeq     int
 	colSel            int
 	colmanAdding      bool
 	colmanKindSel     int
 	colmanPendingAdd  bool
+	baseImageMode     imageMode
 	replyEditor       textarea.Model
 	replyPost         api.TimelinePost
 	replyAccountID    string
@@ -228,7 +232,8 @@ func NewWithImageMode(requested string) Model {
 		width: 80, height: 24, imageMode: mode, imageNote: note,
 		liking: map[string]bool{}, previews: map[string]previewState{},
 		spinner: s, columns: []column{newColumn(0)},
-		nextColID: 1, mouseOn: true, replyEditor: editor, searchInput: search,
+		nextColID: 1, mouseOn: true, wheelPending: map[int]int{},
+		baseImageMode: mode, replyEditor: editor, searchInput: search,
 	}
 }
 
@@ -427,6 +432,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toast = ""
 		}
 		return m, nil
+	}
+	if flush, ok := msg.(wheelFlushMsg); ok {
+		// Handled before the mode dispatch: a thread or overlay that opened
+		// mid-burst still has to release the queued flush, or the scheduled
+		// flag would stay stuck and later bursts would never apply.
+		return m, m.applyWheelFlush(flush)
 	}
 	if loaded, ok := msg.(accountsLoadedMsg); ok {
 		if loaded.err == nil {
@@ -648,6 +659,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.imageRepaint(tea.Batch(tea.EnableMouseCellMotion, m.showToast("mouse on")))
 		}
 		return m, m.imageRepaint(tea.Batch(tea.DisableMouse, m.showToast("mouse off")))
+	case "N":
+		// Flip the image renderer between the terminal's native graphics and
+		// the ANSI block mosaic. Some libghostty panes advertise kitty
+		// graphics they cannot draw; N lets the user settle that question
+		// live instead of restarting with --images.
+		if m.baseImageMode != imageModeNative || m.imageMode == imageModeOff {
+			return m, nil
+		}
+		if m.imageMode == imageModeANSI {
+			m.imageMode = imageModeNative
+		} else {
+			m.imageMode = imageModeANSI
+		}
+		m.imageNote = ""
+		// Cached previews carry the old renderer's payload shape, so the
+		// cache is dropped and re-requested at the new mode.
+		for id, preview := range m.previews {
+			m.evictPreview(id, preview)
+		}
+		m.resize()
+		return m, m.imageRepaint(m.requestPreviews(), m.maybeLoadMore(),
+			m.showToast("images: "+string(m.imageMode)))
 	}
 	return m, nil
 }
