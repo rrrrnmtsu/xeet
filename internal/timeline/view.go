@@ -86,13 +86,10 @@ func (m Model) viewColumns() string {
 					Render("the cat lost the timeline\n\n"+c.err.Error()))
 		}
 		block := m.columnHeader(c, width, index == m.focus) + "\n" + center
-		if index < first+count-1 {
-			block = lipgloss.NewStyle().PaddingRight(columnGutter).Render(block)
-		}
 		blocks = append(blocks, block)
 	}
 
-	joined := lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
+	joined := m.joinColumns(blocks, first, width)
 	totalWidth := layout.width*layout.count + columnGutter*(layout.count-1)
 	hidden := len(m.columns) - count
 	footer := m.footerAtWidth(width)
@@ -102,6 +99,35 @@ func (m Model) viewColumns() string {
 	body := m.screenHeader(totalWidth) + "\n" + joined + "\n" +
 		lipgloss.NewStyle().Foreground(muted).Width(totalWidth).Align(lipgloss.Center).Render(footer)
 	return lipgloss.NewStyle().MarginLeft(layout.left).Render(body)
+}
+
+// joinColumns lays the panes side by side with a muted divider running
+// through the gutter, so at a glance every post belongs to a visible column.
+// The divider keeps the gutter's exact width and each block keeps its own
+// width, so the layout math the mouse hit-testing relies on is untouched.
+func (m Model) joinColumns(blocks []string, first, width int) string {
+	if len(blocks) <= 1 {
+		if len(blocks) == 1 {
+			return blocks[0]
+		}
+		return ""
+	}
+	height := m.columns[first].viewport.Height + 1 // one header row + the viewport
+	bar := lipgloss.NewStyle().Foreground(muted).Render("│")
+	spacer := lipgloss.NewStyle().Foreground(muted).Render(" ")
+	dividerLines := make([]string, 0, height)
+	for i := 0; i < height; i++ {
+		dividerLines = append(dividerLines, bar+spacer)
+	}
+	divider := strings.Join(dividerLines, "\n")
+	parts := make([]string, 0, len(blocks)*2-1)
+	for i, block := range blocks {
+		parts = append(parts, block)
+		if i < len(blocks)-1 {
+			parts = append(parts, divider)
+		}
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 }
 
 func (m Model) shell(center, footer string) string {
@@ -234,7 +260,9 @@ func (m Model) footer() string {
 
 func (m Model) footerAtWidth(width int) string {
 	if m.toast != "" {
-		return m.toast
+		// Toasts replace the hint line for a few seconds; coloring them makes
+		// the moment they appear findable in the corner of the eye.
+		return lipgloss.NewStyle().Foreground(yellow).Bold(true).Render(m.toast)
 	}
 	if m.cur().err != nil {
 		return m.errorFooter(false)
@@ -243,13 +271,16 @@ func (m Model) footerAtWidth(width int) string {
 	if len(m.cur().posts) > 0 {
 		position = m.cur().selected + 1
 	}
+	counter := lipgloss.NewStyle().Foreground(bright).Bold(true).
+		Render(fmt.Sprintf("%d/%d", position, len(m.cur().posts)))
+	hints := lipgloss.NewStyle().Foreground(muted)
 	if width < 50 || len(m.cur().posts) == 0 {
-		return fmt.Sprintf("%d/%d  ·  ? help", position, len(m.cur().posts))
+		return counter + hints.Render("  ·  ? help")
 	}
 	if m.cur().expanded {
-		return fmt.Sprintf("%d/%d · e collapse · o browser · ? help", position, len(m.cur().posts))
+		return counter + hints.Render(" · e collapse · o browser · ? help")
 	}
-	return fmt.Sprintf("%d/%d · enter replies · e read · r reply · X columns · ? help", position, len(m.cur().posts))
+	return counter + hints.Render(" · enter replies · e read · r reply · X columns · ? help")
 }
 
 func (m Model) footerWithHiddenColumns(width, hidden int, base string) string {
@@ -269,12 +300,13 @@ func (m Model) footerWithHiddenColumns(width, hidden int, base string) string {
 }
 
 func (m Model) errorFooter(includeQuit bool) string {
-	parts := []string{"R retry"}
+	action := lipgloss.NewStyle().Foreground(red).Bold(true)
+	parts := []string{action.Render("R retry")}
 	if errors.Is(m.cur().err, api.ErrSessionExpired) {
-		parts = append([]string{"a reconnect"}, parts...)
+		parts = append([]string{action.Render("a reconnect")}, parts...)
 	}
 	if includeQuit {
-		parts = append(parts, "q quit")
+		parts = append(parts, lipgloss.NewStyle().Foreground(muted).Render("q quit"))
 	}
 	return strings.Join(parts, "  ·  ")
 }
@@ -300,21 +332,24 @@ func (m Model) viewThread() string {
 
 func (m Model) threadFooter() string {
 	if m.toast != "" {
-		return m.toast
+		return lipgloss.NewStyle().Foreground(yellow).Bold(true).Render(m.toast)
 	}
 	if m.cur().threadErr != nil {
-		parts := []string{"R retry"}
+		action := lipgloss.NewStyle().Foreground(red).Bold(true)
+		parts := []string{action.Render("R retry")}
 		if errors.Is(m.cur().threadErr, api.ErrSessionExpired) {
-			parts = append([]string{"a reconnect"}, parts...)
+			parts = append([]string{action.Render("a reconnect")}, parts...)
 		}
-		parts = append(parts, "esc back")
+		parts = append(parts, lipgloss.NewStyle().Foreground(muted).Render("esc back"))
 		return strings.Join(parts, "  ·  ")
 	}
 	position := 0
 	if len(m.cur().threadPosts) > 0 {
 		position = m.cur().selected + 1
 	}
-	return fmt.Sprintf("%d/%d · r reply · e read · esc back · ? help", position, len(m.cur().threadPosts))
+	counter := lipgloss.NewStyle().Foreground(bright).Bold(true).
+		Render(fmt.Sprintf("%d/%d", position, len(m.cur().threadPosts)))
+	return counter + lipgloss.NewStyle().Foreground(muted).Render(" · r reply · e read · esc back · ? help")
 }
 
 func (m Model) renderThreadContent() (string, []int, []int) {
@@ -461,24 +496,28 @@ func (m Model) renderPostForColumn(c *column, post api.TimelinePost, selected, n
 	}
 	when := relativeTime(post.CreatedAt)
 
-	nameColor := dim
-	textColor := dim
+	// Readability comes from hierarchy, not from dimming the feed: body text
+	// stays at the terminal's default color, metadata (handle, time, counts)
+	// carries the muted tone, and the selection anchors with the bar, a bold
+	// body, and a name chip rather than by graying everything else out.
+	nameStyle := lipgloss.NewStyle().Bold(true)
+	var bodyStyle *lipgloss.Style
 	handleColor := muted
 	gutter := threadRail(depth, selected)
-	if selected {
-		nameColor = bright
-		textColor = bright
-		handleColor = selectionAccent(depth)
-	}
-	if selected && !focused {
-		nameColor = muted
-		textColor = dim
-		handleColor = muted
+	if selected && focused {
+		// The name chip: blue background hugging the glyphs, no extra spaces
+		// around it, so the header line's metrics match unselected posts and
+		// the rail/indent stays pixel-stable across selection moves.
+		nameStyle = lipgloss.NewStyle().Foreground(bright).Background(blue).Bold(true)
+		styled := lipgloss.NewStyle().Foreground(bright).Bold(true)
+		bodyStyle = &styled
+	} else if selected {
+		nameStyle = lipgloss.NewStyle().Foreground(muted).Bold(true)
 		gutter = strings.Repeat(railBar(), railLevels(depth)) +
 			lipgloss.NewStyle().Foreground(muted).Render("▎") + " "
 	}
-	header := gutter +
-		lipgloss.NewStyle().Foreground(nameColor).Bold(true).Render(name) + "  " +
+	namePart := nameStyle.Render(name)
+	header := gutter + namePart + "  " +
 		lipgloss.NewStyle().Foreground(handleColor).Render("@"+post.Handle)
 	if when != "" {
 		header += lipgloss.NewStyle().Foreground(muted).Render(" · " + when)
@@ -495,7 +534,7 @@ func (m Model) renderPostForColumn(c *column, post api.TimelinePost, selected, n
 		body = stripTrailingMediaLink(body)
 	}
 	if body != "" {
-		wrapped := lipgloss.NewStyle().Width(max(12, width-pad)).Render(highlightEntities(body, textColor))
+		wrapped := lipgloss.NewStyle().Width(max(12, width-pad)).Render(highlightEntities(body, bodyStyle))
 		textLines := strings.Split(wrapped, "\n")
 		if !(selected && c.expanded) && len(textLines) > 4 {
 			textLines = textLines[:4]
@@ -621,8 +660,16 @@ func mediaChip(post api.TimelinePost) string {
 	return fmt.Sprintf("▣ %d images", len(post.Media))
 }
 
-func highlightEntities(text string, base lipgloss.Color) string {
-	baseStyle := lipgloss.NewStyle().Foreground(base)
+// highlightEntities colors @mentions, #hashtags, and links on top of the
+// base style. A nil base renders words in the terminal's default color —
+// the feed's body text, which stays readable while everything around it
+// carries the accents.
+func highlightEntities(text string, base *lipgloss.Style) string {
+	plain := lipgloss.NewStyle()
+	baseStyle := plain
+	if base != nil {
+		baseStyle = *base
+	}
 	mention := lipgloss.NewStyle().Foreground(blue)
 	hashtag := lipgloss.NewStyle().Foreground(lavender)
 	link := lipgloss.NewStyle().Foreground(blue).Underline(true)
