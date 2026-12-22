@@ -131,7 +131,7 @@ func (m *Model) requestPreviews() tea.Cmd {
 		cmds, selectedChanged := m.requestColumnPreviews(m.cur(), m.activePosts(), width)
 		if selectedChanged {
 			m.syncViewport()
-			m.ensureSelectedVisible()
+			m.keepSelectedVisible()
 		}
 		return batchPreviewCommands(cmds)
 	}

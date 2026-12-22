@@ -90,7 +90,7 @@ func (m Model) applyThreadPage(msg threadMsg, repaint bool) (tea.Model, tea.Cmd)
 	}
 	if repaint && c == m.cur() {
 		m.syncViewport()
-		m.ensureSelectedVisible()
+		m.keepSelectedVisible()
 		return m, m.imageRepaint(m.requestPreviews())
 	}
 	return m, nil
@@ -213,7 +213,7 @@ func (m Model) updateThread(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.cur().threadErr = nil
 		m.syncViewport()
-		m.ensureSelectedVisible()
+		m.keepSelectedVisible()
 		return m, m.imageRepaint()
 	case "a":
 		if errors.Is(m.cur().threadErr, api.ErrSessionExpired) {

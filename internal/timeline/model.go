@@ -745,7 +745,7 @@ func (m *Model) applyLikeResult(msg likeMsg) tea.Cmd {
 	}
 	cmd := m.showToast(toast)
 	m.syncViewport()
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 	return cmd
 }
 
@@ -772,7 +772,7 @@ func (m *Model) applyPreview(msg previewMsg) tea.Cmd {
 			return nil
 		}
 		m.syncViewport()
-		m.ensureSelectedVisible()
+		m.keepSelectedVisible()
 		return m.imageRepaint()
 	}
 	first, count := m.visibleColumnRange()
@@ -1035,7 +1035,7 @@ func (m Model) applyFeedPage(msg pageMsg) (tea.Model, tea.Cmd) {
 		return m, toast
 	}
 	m.syncViewport()
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 	if m.mode == modeFeed {
 		return m, m.imageRepaint(m.requestPreviews(), toast)
 	}
@@ -1099,7 +1099,7 @@ func (m *Model) resize() {
 	m.replyEditor.SetWidth(max(20, overlayWidth-6))
 	m.replyEditor.SetHeight(min(7, max(3, m.height-16)))
 	m.searchInput.Width = max(20, overlayWidth-6)
-	m.ensureSelectedVisible()
+	m.keepSelectedVisible()
 }
 
 func (m *Model) syncViewport() {
@@ -1144,6 +1144,28 @@ func (m *Model) ensureSelectedVisible() {
 	}
 	maxTop := max(0, m.cur().ends[len(m.cur().ends)-1]+1-m.cur().viewport.Height)
 	m.cur().viewport.YOffset = max(0, min(top, maxTop))
+}
+
+// keepSelectedVisible is the background-event variant: it only moves the
+// viewport when the selection has left it entirely. Scrolling anchors the
+// selection at the viewport top, where ensureSelectedVisible's scrolloff
+// margin would tug the pane back up two lines every time a like, preview, or
+// page lands mid-scroll.
+func (m *Model) keepSelectedVisible() {
+	c := m.cur()
+	if c.selected < 0 || c.selected >= len(c.starts) {
+		return
+	}
+	start := c.starts[c.selected]
+	end := c.ends[c.selected]
+	top := c.viewport.YOffset
+	if end < top {
+		top = start
+	} else if start >= top+c.viewport.Height {
+		top = start
+	}
+	maxTop := max(0, c.ends[len(c.ends)-1]+1-c.viewport.Height)
+	c.viewport.YOffset = max(0, min(top, maxTop))
 }
 
 func (m Model) activePosts() []api.TimelinePost {
