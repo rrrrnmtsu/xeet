@@ -274,7 +274,7 @@ func TestTimelineHelpKeepsAltTextOnAAndUsesAtForAccounts(t *testing.T) {
 	m.width = 80
 	m.height = 30
 	view := m.viewHelp()
-	for _, want := range []string{"@           next account", "A           image alt text"} {
+	for _, want := range []string{"@            next account", "A            image alt text"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("help omitted %q:\n%s", want, view)
 		}

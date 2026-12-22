@@ -19,41 +19,41 @@ const (
 )
 
 type TimelineMedia struct {
-	URL     string
-	Type    string
-	AltText string
-	Width   int
-	Height  int
+	URL     string `json:"url"`
+	Type    string `json:"type,omitempty"`
+	AltText string `json:"alt_text,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 }
 
 type TimelinePost struct {
-	ID          string
-	Text        string
-	AuthorName  string
-	Handle      string
-	CreatedAt   time.Time
-	ReplyCount  int
-	RepostCount int
-	LikeCount   int
+	ID          string    `json:"id"`
+	Text        string    `json:"text"`
+	AuthorName  string    `json:"author_name"`
+	Handle      string    `json:"handle"`
+	CreatedAt   time.Time `json:"created_at"`
+	ReplyCount  int       `json:"reply_count"`
+	RepostCount int       `json:"repost_count"`
+	LikeCount   int       `json:"like_count"`
 	// EngagementKnown reports whether X included the reply/repost/like
 	// counters for this post at all. A zero count with EngagementKnown false is
 	// "not provided", not "nobody reacted"; callers that serialize counts
 	// should emit null in that case rather than 0.
-	EngagementKnown bool
-	ViewCount       string
-	MediaCount      int
-	Media           []TimelineMedia
-	Liked           bool
-	InReplyToID     string
-	ConversationID  string
+	EngagementKnown bool            `json:"engagement_known"`
+	ViewCount       string          `json:"view_count,omitempty"`
+	MediaCount      int             `json:"media_count"`
+	Media           []TimelineMedia `json:"media,omitempty"`
+	Liked           bool            `json:"liked"`
+	InReplyToID     string          `json:"in_reply_to_id,omitempty"`
+	ConversationID  string          `json:"conversation_id,omitempty"`
 	// Links carries the t.co → real URL pairs from the post's entities, so
 	// callers that reprint the text can hand out readable destinations.
-	Links []TimelineLink
+	Links []TimelineLink `json:"links,omitempty"`
 }
 
 type TimelinePage struct {
-	Posts  []TimelinePost
-	Cursor string
+	Posts  []TimelinePost `json:"posts"`
+	Cursor string         `json:"cursor,omitempty"`
 }
 
 // TimelineLink is one URL X shortened to a t.co link inside the post text.
@@ -61,10 +61,10 @@ type TimelinePage struct {
 // for attachments, which the caller prints separately and should drop from
 // the text.
 type TimelineLink struct {
-	Short    string
-	Expanded string
-	Display  string
-	Media    bool
+	Short    string `json:"short"`
+	Expanded string `json:"expanded,omitempty"`
+	Display  string `json:"display,omitempty"`
+	Media    bool   `json:"media,omitempty"`
 }
 
 var timelineFeatures = map[string]bool{

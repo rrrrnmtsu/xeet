@@ -44,9 +44,20 @@ func (m *Model) beginListPicker() tea.Cmd {
 	m.listPickerSel = 0
 	m.listPickerErr = nil
 	m.listPickerLoading = true
+	// The picker browses one account's own lists; the column manager can
+	// target a different account than the focused column's.
+	if m.listPickerOverride {
+		// The column manager chose the account explicitly; an empty value
+		// there means the default account, not the focused column's.
+		m.listAccountID = m.listPickerAccount
+	} else {
+		m.listAccountID = m.cur().accountID
+	}
+	m.listPickerOverride = false
+	m.listPickerAccount = ""
 	m.mode = modeListPicker
 	return m.imageRepaint(tea.Batch(
-		m.spinner.Tick, fetchListsCmd(m.requestContext(), m.cur().accountID, true),
+		m.spinner.Tick, fetchListsCmd(m.requestContext(), m.listAccountID, true),
 	))
 }
 
@@ -68,7 +79,7 @@ func (m Model) updateListPicker(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if msg.accountID != m.cur().accountID {
+		if msg.accountID != m.listAccountID {
 			return m, nil
 		}
 		m.listPickerLoading = false

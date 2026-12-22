@@ -258,11 +258,23 @@ func (m Model) footer() string {
 	return m.footerAtWidth(m.contentWidth())
 }
 
+func (m Model) renderToast() string {
+	color := yellow
+	switch m.toastKind {
+	case toastSuccess:
+		color = green
+	case toastError:
+		color = red
+	}
+	return lipgloss.NewStyle().Foreground(color).Bold(true).Render(m.toast)
+}
+
 func (m Model) footerAtWidth(width int) string {
 	if m.toast != "" {
-		// Toasts replace the hint line for a few seconds; coloring them makes
-		// the moment they appear findable in the corner of the eye.
-		return lipgloss.NewStyle().Foreground(yellow).Bold(true).Render(m.toast)
+		// Toasts replace the hint line for a few seconds; the color carries
+		// the outcome (green success, yellow info, red error) so the moment
+		// it appears is findable in the corner of the eye.
+		return m.renderToast()
 	}
 	if m.cur().err != nil {
 		return m.errorFooter(false)
@@ -332,7 +344,7 @@ func (m Model) viewThread() string {
 
 func (m Model) threadFooter() string {
 	if m.toast != "" {
-		return lipgloss.NewStyle().Foreground(yellow).Bold(true).Render(m.toast)
+		return m.renderToast()
 	}
 	if m.cur().threadErr != nil {
 		action := lipgloss.NewStyle().Foreground(red).Bold(true)
@@ -361,10 +373,14 @@ func (m Model) renderThreadContent() (string, []int, []int) {
 	for _, item := range m.cur().threadPosts {
 		handles[item.ID] = item.Handle
 	}
-	pieces := make([]string, 0, 2*len(m.cur().threadPosts))
+	pieces := make([]string, 0, 2*len(m.cur().threadPosts)+1)
 	starts := make([]int, 0, len(m.cur().threadPosts))
 	ends := make([]int, 0, len(m.cur().threadPosts))
 	line := 0
+	if context := m.threadAncestorContext(width); context != "" {
+		pieces = append(pieces, context)
+		line += lipgloss.Height(context)
+	}
 	for i, item := range m.cur().threadPosts {
 		// The gap between posts carries this post's ancestor rails so the
 		// conversation reads as one unbroken line down the left.
@@ -383,6 +399,36 @@ func (m Model) renderThreadContent() (string, []int, []int) {
 		line += height
 	}
 	return strings.Join(pieces, "\n"), starts, ends
+}
+
+// threadAncestorContext summarizes the parent chain above the focal post as
+// muted one-liners, so a thread opened from a reply shows what it is answering.
+// The chain is capped at the three nearest ancestors; anything older collapses
+// into a count. The returned block ends with a blank line separating it from
+// the posts, and is empty when the focal post is a root.
+func (m Model) threadAncestorContext(width int) string {
+	ancestors := m.cur().threadAncestors
+	if len(ancestors) == 0 {
+		return ""
+	}
+	shown := ancestors
+	overflow := 0
+	if len(shown) > 3 {
+		overflow = len(shown) - 3
+		shown = shown[len(shown)-3:]
+	}
+	quiet := lipgloss.NewStyle().Foreground(muted)
+	lines := make([]string, 0, len(shown)+2)
+	if overflow > 0 {
+		lines = append(lines, quiet.Render(fmt.Sprintf("↰ %d earlier posts", overflow)))
+	}
+	for _, ancestor := range shown {
+		snippet := strings.Join(strings.Fields(ancestor.Text), " ")
+		snippet = ansi.Truncate(snippet, max(10, width-18), "…")
+		lines = append(lines, quiet.Render(fmt.Sprintf("↰ @%s: %s", ancestor.Handle, snippet)))
+	}
+	lines = append(lines, "")
+	return strings.Join(lines, "\n")
 }
 
 const (
@@ -942,9 +988,9 @@ func (m Model) viewHelp() string {
 	if w > 54 {
 		w = 54
 	}
-	keys := "\n\n↑ / k       previous\n↓ / j       next\nctrl+d/u    jump five\nf           for you / following\nb           bookmarks / for you\n@           next account\n/           search\nL           lists\nl           like / unlike\nr           reply\nR           refresh\nenter       open replies\ne / space   read full post\ni           zoom image\nA           image alt text\no           open in browser\ny           copy link\nright-click context menu\nP           new post\nX           columns layout\nM           mouse on / off\nN           image mode native / ansi\ng / G       top / bottom\nctrl+l      redraw screen\nq           quit"
+	keys := "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  enter        open replies\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply\n  l            like / unlike\n  R            refresh\n  P            new post\nfeed\n  f / b        for you ↔ following / bookmarks\n  /            search\n  L            lists\n  @            next account\n  X            columns layout\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	if m.mode == modeThread {
-		keys = "\n\n↑ / k       previous\n↓ / j       next\nctrl+d/u    jump five\n/           search\nl           like / unlike\nr           reply to selected\nR           refresh replies\ne / space   read full post\ni           zoom image\nA           image alt text\no           open in browser\ny           copy link\ng / G       top / bottom\nctrl+l      redraw screen\nesc         back to timeline\nq           quit"
+		keys = "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  esc          back to timeline\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply to selected\n  l            like / unlike\n  R            refresh replies\nfeed\n  /            search\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	}
 	if m.height < 25 {
 		keys = "\n\nj/k move · g/G ends · f feed\nl like · r reply · y copy\nenter replies · e read · i zoom · A alt text\nR refresh · o browser\nP new · / search · @ account\nL lists · b saved · q quit"
@@ -953,8 +999,15 @@ func (m Model) viewHelp() string {
 		}
 	}
 	images := "images: " + string(m.imageMode)
-	if m.imageNote != "" && m.height >= 28 {
-		images += "\n" + m.imageNote
+	if m.height >= 25 {
+		// The reason for a downgraded renderer is long; the compact layout
+		// only has room for the mode itself.
+		if m.imageNote != "" {
+			images += "\n" + m.imageNote
+		}
+		images += " · N toggles native/ansi"
+	} else {
+		images += " · N"
 	}
 	body := lipgloss.NewStyle().Foreground(pink).Bold(true).Render("timeline keys") + keys +
 		"\n\n" + lipgloss.NewStyle().Foreground(muted).Width(max(20, w-12)).Render(images) +

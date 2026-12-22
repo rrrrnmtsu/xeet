@@ -10,17 +10,22 @@ import (
 )
 
 // ConversationPost is one post in a TweetDetail conversation. Depth is
-// relative to the focal post (the focal post itself has depth zero).
+// relative to the focal post (the focal post itself has depth zero, its
+// direct parent is -1).
 type ConversationPost struct {
 	TimelinePost
-	Depth int
+	Depth int `json:"depth"`
 }
 
 // ConversationPage is one ordered page from X's TweetDetail timeline.
+// Ancestors are the focal post's parents, root first, when X included them:
+// a shared URL is often a reply, and the conversation only reads correctly
+// with the posts it answers.
 type ConversationPage struct {
-	Posts      []ConversationPost
-	Unresolved []TimelinePost
-	Cursor     string
+	Posts      []ConversationPost `json:"posts"`
+	Ancestors  []ConversationPost `json:"ancestors,omitempty"`
+	Unresolved []TimelinePost     `json:"unresolved,omitempty"`
+	Cursor     string             `json:"cursor,omitempty"`
 }
 
 // FetchTweetDetail retrieves a post and the replies X returns for it.
@@ -222,13 +227,35 @@ func parseConversation(payload any, focalID string) ConversationPage {
 		return 0, false
 	}
 
-	// The API may place ancestors before the focal post. Keep only the focal
-	// post and its descendants, while preserving reply order from X.
+	// The API may place ancestors before the focal post. Keep the focal post
+	// and its descendants, while preserving reply order from X; the focal
+	// post's parent chain is kept separately so callers can show what the
+	// focal post was answering.
+	ancestorIDs := map[string]bool{}
+	if focal, ok := byID[focalID]; ok {
+		parent := focal.InReplyToID
+		var chain []TimelinePost
+		for parent != "" && !ancestorIDs[parent] {
+			ancestor, ok := byID[parent]
+			if !ok {
+				break
+			}
+			ancestorIDs[parent] = true
+			chain = append(chain, ancestor)
+			parent = ancestor.InReplyToID
+		}
+		for j := len(chain) - 1; j >= 0; j-- {
+			page.Ancestors = append(page.Ancestors, ConversationPost{
+				TimelinePost: chain[j],
+				Depth:        -(j + 1),
+			})
+		}
+	}
 	if focal, ok := byID[focalID]; ok {
 		page.Posts = append(page.Posts, ConversationPost{TimelinePost: focal})
 	}
 	for _, post := range ordered {
-		if post.ID == focalID {
+		if post.ID == focalID || ancestorIDs[post.ID] {
 			continue
 		}
 		if depth, ok := depthOf(post); ok {

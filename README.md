@@ -119,6 +119,7 @@ xeet post --image meme.png             # image-only, no text
 xeet post "a reply" --reply 1234567890
 xeet read https://x.com/alice/status/123   # read one post + replies as text
 xeet search "go tui" --limit 40            # one-shot research output
+xeet user @alice --limit 20                # profile + recent posts
 ```
 
 driving it from an agent or a script? see [docs/agent-cli.md](docs/agent-cli.md)

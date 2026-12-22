@@ -36,6 +36,10 @@ func (r readOnlyOnly) FetchBookmarks(ctx context.Context, cursor string, count i
 	return r.inner.FetchBookmarks(ctx, cursor, count)
 }
 
+func (r readOnlyOnly) FetchTweetDetail(ctx context.Context, tweetID, cursor string, count int) (*api.ConversationPage, error) {
+	return r.inner.FetchTweetDetail(ctx, tweetID, cursor, count)
+}
+
 func (r readOnlyOnly) FetchViewer(ctx context.Context) (*api.Account, error) {
 	return r.inner.FetchViewer(ctx)
 }

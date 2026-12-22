@@ -83,6 +83,8 @@ type page struct {
 }
 
 type fakeSession struct {
+	threads   map[string]*api.ConversationPage
+	threadErr error
 	search    map[string]page // keyed by incoming cursor
 	bookmarks map[string]page
 	viewer    *api.Account
@@ -138,6 +140,27 @@ func (f *fakeSession) FetchSearchTimeline(ctx context.Context, query, cursor str
 
 func (f *fakeSession) FetchBookmarks(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
 	return f.serve(ctx, "bookmarks", f.bookmarks, cursor)
+}
+
+func (f *fakeSession) FetchTweetDetail(ctx context.Context, tweetID, cursor string, count int) (*api.ConversationPage, error) {
+	f.record("thread:" + tweetID + ":" + cursor)
+	if f.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.threadErr != nil {
+		return nil, f.threadErr
+	}
+	page, ok := f.threads[tweetID+":"+cursor]
+	if !ok {
+		page, ok = f.threads[tweetID+":"]
+	}
+	if !ok {
+		return nil, fmt.Errorf("fixture has no thread for %s cursor %q", tweetID, cursor)
+	}
+	return page, nil
 }
 
 func (f *fakeSession) FetchViewer(ctx context.Context) (*api.Account, error) {

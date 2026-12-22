@@ -81,7 +81,7 @@ func (m Model) updateReply(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = m.replyReturn
 		m.replyEditor.Blur()
 		m.replyEditor.Reset()
-		toast := m.showToast("reply sent ♥")
+		toast := m.showSuccess("reply sent ♥")
 		m.syncViewport()
 		m.keepSelectedVisible()
 		if m.mode == modeThread {

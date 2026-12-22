@@ -46,6 +46,44 @@ func TestParseConversationKeepsFocalAndDescendantsInOrder(t *testing.T) {
 			t.Fatalf("post %d = %+v, want id=%s depth=%d", i, page.Posts[i], want.id, want.depth)
 		}
 	}
+	if len(page.Ancestors) != 1 || page.Ancestors[0].ID != "9" || page.Ancestors[0].Depth != -1 {
+		t.Fatalf("ancestors = %+v, want the parent chain kept separately", page.Ancestors)
+	}
+	for _, unresolved := range page.Unresolved {
+		if unresolved.ID == "9" {
+			t.Fatalf("ancestor leaked into unresolved: %+v", page.Unresolved)
+		}
+	}
+}
+
+func TestParseConversationOrdersAncestorsRootFirst(t *testing.T) {
+	item := func(id, parent string) map[string]any {
+		legacy := map[string]any{"full_text": id}
+		if parent != "" {
+			legacy["in_reply_to_status_id_str"] = parent
+		}
+		return map[string]any{"tweet_results": map[string]any{"result": map[string]any{
+			"rest_id": id, "legacy": legacy,
+		}}}
+	}
+	entry := func(id, parent string) map[string]any {
+		return map[string]any{"content": map[string]any{"itemContent": item(id, parent)}}
+	}
+	payload := map[string]any{"data": map[string]any{"thread": map[string]any{"instructions": []any{
+		map[string]any{"entries": []any{
+			entry("grandparent", ""),
+			entry("parent", "grandparent"),
+			entry("focal", "parent"),
+		}},
+	}}}}
+	page := parseConversation(payload, "focal")
+	if len(page.Ancestors) != 2 {
+		t.Fatalf("ancestors = %+v", page.Ancestors)
+	}
+	if page.Ancestors[0].ID != "grandparent" || page.Ancestors[0].Depth != -2 ||
+		page.Ancestors[1].ID != "parent" || page.Ancestors[1].Depth != -1 {
+		t.Fatalf("ancestor order/depth = %+v", page.Ancestors)
+	}
 }
 
 func TestParseConversationDefersReplyWhoseParentIsOnEarlierPage(t *testing.T) {

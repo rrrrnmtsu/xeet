@@ -9,8 +9,15 @@ Read tools, always present:
 ```
 search_x_posts(query, account_id?, limit?, cursor?, timeout_seconds?)
 get_x_bookmarks(account_id?, limit?, cursor?, timeout_seconds?)
+get_x_post(post_id, account_id?, pages?, timeout_seconds?)
 get_x_session_health(account_id?, timeout_seconds?)
 ```
+
+`get_x_post` takes a numeric post id or a full x.com/twitter.com status URL
+and returns the focal post, the parent chain it answers (`ancestors`), and
+the replies X returned (`replies`, each with `depth`). `pages` (1-5) walks
+TweetDetail continuation pages so a busy thread can be read past the first
+batch.
 
 Write tools, only with `--allow-write`:
 
@@ -21,8 +28,8 @@ set_x_post_like(post_id, liked?, account_id?, timeout_seconds?)
 
 Without that flag the write tools are not registered at all: they are absent
 from `tools/list`, and calling one is an unknown-tool protocol error rather
-than a refusal. The read path talks to X through a three-method interface
-(search, bookmarks, viewer); the write path needs a session that also
+than a refusal. The read path talks to X through a four-method interface
+(search, bookmarks, thread detail, viewer); the write path needs a session that also
 implements the two mutation methods, so a read-only server has no code path
 to a mutation. Reposting, quoting, bookmark changes, following, direct
 messages and media uploads are not implemented here and cannot be reached
@@ -445,7 +452,7 @@ Files under `docs/mcp/` are templates; copy and edit, do not run in place.
 
 6. In ChatGPT: Settings → Apps → Advanced → Developer Mode on → Create →
    Connection: **Tunnel** → pick the tunnel → **Scan Tools** must list exactly
-   `get_x_bookmarks`, `get_x_session_health`, `search_x_posts` → Create. The
+   `get_x_bookmarks`, `get_x_post`, `get_x_session_health`, `search_x_posts` → Create. The
    app then shows under Enabled Apps with a Dev label; mention it with `@`
    in a new chat.
 

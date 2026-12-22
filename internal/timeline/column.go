@@ -33,14 +33,16 @@ type column struct {
 	// thread cluster — the thread overlay is full-screen (decision #2) but its
 	// STATE belongs to the column that opened it, so returning from the overlay
 	// restores that column exactly.
-	feedSelected  int
-	threadRootID  string
-	threadPosts   []api.ConversationPost
-	threadCursor  string
-	threadLoading bool
-	threadMore    bool
-	threadErr     error
-	threadSeq     int
+	feedSelected    int
+	threadRootID    string
+	threadPosts     []api.ConversationPost
+	threadAncestors []api.ConversationPost
+	threadCursor    string
+	threadLoading   bool
+	threadMore      bool
+	threadErr       error
+	threadSeq       int
+	threadWatchSeen int
 }
 
 func (m *Model) cur() *column { return &m.columns[m.focus] }

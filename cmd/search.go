@@ -93,7 +93,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	for _, post := range page.Posts {
-		printPostText(out, post, 0)
+		printPostText(out, post, 0, "")
 	}
 	if page.Cursor != "" {
 		fmt.Fprintf(out, "more results available: raise --limit (up to 100) or --pages (up to 5)\n")

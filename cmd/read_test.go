@@ -56,7 +56,7 @@ func TestPrintPostTextShape(t *testing.T) {
 		Media: []api.TimelineMedia{{URL: "https://pbs.twimg.com/media/x.jpg", Type: "photo", AltText: "a cat"}},
 	}
 	var out bytes.Buffer
-	printPostText(&out, post, 0)
+	printPostText(&out, post, 0, "")
 	text := out.String()
 	for _, want := range []string{
 		"Alice (@alice)",
@@ -75,7 +75,7 @@ func TestPrintPostTextShape(t *testing.T) {
 func TestPrintPostTextReplyIndent(t *testing.T) {
 	reply := api.TimelinePost{ID: "124", Handle: "bob", AuthorName: "Bob", Text: "a reply", InReplyToID: "123"}
 	var out bytes.Buffer
-	printPostText(&out, reply, 1)
+	printPostText(&out, reply, 1, "↳ ")
 	if !strings.Contains(out.String(), "  ↳ Bob (@bob)") {
 		t.Fatalf("reply not indented under its parent:\n%s", out.String())
 	}

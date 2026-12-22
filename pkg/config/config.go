@@ -33,6 +33,8 @@ type Config struct {
 	UnfavoriteTweetQID             string    `yaml:"unfavorite_tweet_qid,omitempty"`
 	ViewerQID                      string    `yaml:"viewer_qid,omitempty"`
 	TweetDetailQID                 string    `yaml:"tweet_detail_qid,omitempty"`
+	UserByScreenNameQID            string    `yaml:"user_by_screen_name_qid,omitempty"`
+	UserTweetsQID                  string    `yaml:"user_tweets_qid,omitempty"`
 	Theme                          string    `yaml:"theme,omitempty"`
 	Columns                        []string  `yaml:"columns,omitempty"`
 	SessionBrowser                 string    `yaml:"session_browser,omitempty"`
@@ -117,6 +119,8 @@ type fileConfig struct {
 	UnfavoriteTweetQID             string                 `yaml:"unfavorite_tweet_qid,omitempty"`
 	ViewerQID                      string                 `yaml:"viewer_qid,omitempty"`
 	TweetDetailQID                 string                 `yaml:"tweet_detail_qid,omitempty"`
+	UserByScreenNameQID            string                 `yaml:"user_by_screen_name_qid,omitempty"`
+	UserTweetsQID                  string                 `yaml:"user_tweets_qid,omitempty"`
 	Theme                          string                 `yaml:"theme,omitempty"`
 	Columns                        []string               `yaml:"columns,omitempty"`
 	SessionBrowser                 string                 `yaml:"session_browser,omitempty"`
@@ -262,6 +266,8 @@ func fileConfigFor(config *Config) *fileConfig {
 		UnfavoriteTweetQID:             config.UnfavoriteTweetQID,
 		ViewerQID:                      config.ViewerQID,
 		TweetDetailQID:                 config.TweetDetailQID,
+		UserByScreenNameQID:            config.UserByScreenNameQID,
+		UserTweetsQID:                  config.UserTweetsQID,
 		Theme:                          config.Theme,
 		Columns:                        append([]string(nil), config.Columns...),
 	}
