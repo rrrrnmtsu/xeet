@@ -92,14 +92,13 @@ func resolveImageMode(requested string) (imageMode, string) {
 		return imageModeWezTerm, ""
 	}
 	if program == "ghostty" || os.Getenv("KITTY_WINDOW_ID") != "" || strings.Contains(term, "ghostty") || strings.Contains(term, "kitty") {
-		// Apps that embed libghostty (cmux, for one) inherit a ghostty TERM
-		// and even acknowledge graphics queries, but their own rendering
-		// layer doesn't reliably draw Unicode placeholders. On macOS the
-		// launching app's bundle identifier exposes them.
-		if bundle := os.Getenv("__CFBundleIdentifier"); requested != "native" &&
-			bundle != "" && bundle != "com.mitchellh.ghostty" && bundle != "net.kovidgoyal.kitty" {
-			return imageModeANSI, bundle + " advertises ghostty/kitty graphics it may not render; using ansi (--images native to force)"
-		}
+		// Terminals and panes that advertise the kitty graphics protocol get
+		// native rendering. This used to distrust libghostty embeds such as
+		// cmux, whose older builds could not draw the Unicode placeholders,
+		// and fell back to the ANSI block mosaic — which every pane CAN draw,
+		// and which users therefore saw constantly. Current cmux renders
+		// kitty graphics fine; if some other embed does not, N flips to ANSI
+		// in place instead of restarting with --images.
 		return imageModeNative, ""
 	}
 	return imageModeANSI, "this terminal has no native image protocol"
@@ -215,7 +214,9 @@ func batchPreviewCommands(cmds []tea.Cmd) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func zoomKey(postID string) string { return "zoom:" + postID }
+const zoomKeyPrefix = "zoom:"
+
+func zoomKey(postID string) string { return zoomKeyPrefix + postID }
 
 // requestZoom fetches the selected post's image sized for the whole
 // terminal; the result lives in the preview cache under a zoom key.
@@ -324,8 +325,15 @@ func abs(value int) int {
 // cleanupPreviews has already run, which would strand it in the temp dir for
 // the rest of a compose handoff.
 func fetchPreview(parent context.Context, postID string, media api.TimelineMedia, width, maxRows int, mode imageMode, colID int) tea.Cmd {
+	// Inline previews render at a few dozen cells, so the medium variant
+	// (960px on the long edge) is enough; the large variant costs several
+	// hundred kilobytes per image and only the zoom view benefits.
+	variant := "medium"
+	if strings.HasPrefix(postID, zoomKeyPrefix) {
+		variant = "large"
+	}
 	return func() tea.Msg {
-		parsed, err := url.Parse(previewMediaURL(media.URL, mode))
+		parsed, err := url.Parse(previewMediaURL(media.URL, mode, variant))
 		if err != nil {
 			return previewMsg{postID: postID, colID: colID, err: err}
 		}
@@ -430,9 +438,13 @@ func downscaleForCells(source image.Image, columns, rows int) image.Image {
 	return target
 }
 
+// encodePreviewPNG uses the fastest compression level: a preview is thrown
+// away after a few frames, and default-level PNG encoding of a 1000px image
+// was a noticeable part of each preview's latency.
 func encodePreviewPNG(source image.Image) (string, error) {
 	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, source); err != nil {
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := encoder.Encode(&encoded, source); err != nil {
 		return "", fmt.Errorf("encode native image: %w", err)
 	}
 	return base64.StdEncoding.EncodeToString(encoded.Bytes()), nil
@@ -449,7 +461,8 @@ func writePreviewPNG(source image.Image) (string, error) {
 		os.Remove(path)
 		return "", err
 	}
-	if err := png.Encode(file, source); err != nil {
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := encoder.Encode(file, source); err != nil {
 		file.Close()
 		os.Remove(path)
 		return "", fmt.Errorf("encode native image: %w", err)
@@ -591,17 +604,20 @@ func validateMediaURL(parsed *url.URL) error {
 	return nil
 }
 
-func previewMediaURL(raw string, mode imageMode) string {
+func previewMediaURL(raw string, mode imageMode, variant string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return raw
 	}
 	query := parsed.Query()
-	if mode == imageModeNative || mode == imageModeWezTerm {
-		query.Set("name", "large")
-	} else {
-		query.Set("name", "small")
+	if variant == "" {
+		if mode == imageModeNative || mode == imageModeWezTerm {
+			variant = "large"
+		} else {
+			variant = "small"
+		}
 	}
+	query.Set("name", variant)
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
 }

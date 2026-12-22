@@ -1,6 +1,8 @@
 package timeline
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -48,16 +50,86 @@ func wheelDelta(button tea.MouseButton) int {
 	return 1
 }
 
-// wheelMouse scrolls the column under the pointer, borrowing the focused
-// column when the pointer is outside every pane.
+// wheelFlushMsg applies the wheel deltas accumulated since the last flush.
+// Trackpads report wheel events at high frequency, and moving the selection
+// relayouts the frame on each one, so bursts arrive faster than xeet can
+// repaint and scrolling feels erratic: too far one moment, unresponsive the
+// next. Batching the deltas onto a short tick gives one relayout per burst.
+type wheelFlushMsg struct{ seq int }
+
+const wheelFlushInterval = 50 * time.Millisecond
+
+// wheelMouse accumulates the event onto the column under the pointer and
+// schedules the flush tick. Deltas are keyed by column id, so a burst that
+// drifts across panes still lands where each event was aimed.
 func (m *Model) wheelMouse(event tea.MouseEvent) tea.Cmd {
-	delta := wheelDelta(event.Button)
+	if m.mode != modeFeed && m.mode != modeThread {
+		return nil
+	}
+	var colID int
 	if m.mode == modeFeed {
-		if index := m.layout().columnAt(event.X); index >= 0 {
-			m.setFocus(index)
+		index := m.layout().columnAt(event.X)
+		if index < 0 {
+			colID = m.cur().id
+		} else {
+			colID = m.columns[index].id
+		}
+	} else {
+		colID = m.cur().id
+	}
+	if m.wheelPending == nil {
+		m.wheelPending = map[int]int{}
+	}
+	m.wheelPending[colID] += wheelDelta(event.Button)
+	if m.wheelFlushQueued {
+		return nil
+	}
+	m.wheelFlushQueued = true
+	m.wheelFlushSeq++
+	seq := m.wheelFlushSeq
+	return tea.Tick(wheelFlushInterval, func(time.Time) tea.Msg { return wheelFlushMsg{seq: seq} })
+}
+
+// applyWheelFlush moves each accumulated column once and repaints a single
+// frame for the whole burst.
+func (m *Model) applyWheelFlush(msg wheelFlushMsg) tea.Cmd {
+	m.wheelFlushQueued = false
+	if msg.seq != m.wheelFlushSeq || len(m.wheelPending) == 0 {
+		m.wheelPending = nil
+		return nil
+	}
+	pending := m.wheelPending
+	m.wheelPending = nil
+	if m.mode != modeFeed && m.mode != modeThread {
+		return nil
+	}
+	for colID, delta := range pending {
+		c := m.columnByID(colID)
+		if c == nil || len(c.posts) == 0 || delta == 0 {
+			continue
+		}
+		c.selected = max(0, min(len(c.posts)-1, c.selected+delta))
+		c.expanded = false
+	}
+	if m.mode == modeFeed {
+		// A burst that drifted over another pane moves focus there, matching
+		// where the next wheel events will keep landing.
+		for colID := range pending {
+			for index := range m.columns {
+				if m.columns[index].id == colID {
+					m.setFocus(index)
+					break
+				}
+			}
 		}
 	}
-	m.moveSelection(m.cur().selected + delta)
+	m.toast = ""
+	if m.mode == modeThread {
+		m.syncViewport()
+	} else {
+		m.resize()
+	}
+	m.ensureSelectedVisible()
 	return m.imageRepaint(m.requestPreviews(), m.maybeLoadMore())
 }
 

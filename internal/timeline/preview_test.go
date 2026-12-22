@@ -124,27 +124,23 @@ func setWezTermEnvironment(t *testing.T) {
 	t.Setenv("TERM_PROGRAM", "WezTerm")
 }
 
-func TestEmbeddedGhosttyHostDowngrades(t *testing.T) {
+func TestEmbeddedGhosttyHostGetsNativeWithToggle(t *testing.T) {
 	t.Setenv("ZELLIJ", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("TERM_PROGRAM", "ghostty")
 	t.Setenv("TERM", "xterm-ghostty")
 	t.Setenv("__CFBundleIdentifier", "com.example.cmux")
-	if got, note := resolveImageMode("auto"); got != imageModeANSI || note == "" {
-		t.Fatalf("libghostty embedder resolved to %q without a downgrade note", got)
+	// kitty-advertising panes resolve to native so users do not live in the
+	// ANSI block mosaic; a pane that cannot draw placeholders is handled at
+	// runtime with the N toggle instead of a heuristic here.
+	if got, note := resolveImageMode("auto"); got != imageModeNative || note != "" {
+		t.Fatalf("kitty-advertising embedder resolved to %q (%q)", got, note)
 	}
 	if got, _ := resolveImageMode("native"); got != imageModeNative {
 		t.Fatalf("--images native inside an embedder resolved to %q", got)
 	}
-	t.Setenv("__CFBundleIdentifier", "com.mitchellh.ghostty")
-	if got, note := resolveImageMode("auto"); got != imageModeNative || note != "" {
-		t.Fatalf("real Ghostty resolved to %q (%q)", got, note)
-	}
-	t.Setenv("__CFBundleIdentifier", "net.kovidgoyal.kitty")
-	t.Setenv("TERM_PROGRAM", "")
-	t.Setenv("TERM", "xterm-kitty")
-	if got, note := resolveImageMode("auto"); got != imageModeNative || note != "" {
-		t.Fatalf("real kitty resolved to %q (%q)", got, note)
+	if got, _ := resolveImageMode("ansi"); got != imageModeANSI {
+		t.Fatalf("--images ansi resolved to %q", got)
 	}
 }
 
