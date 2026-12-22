@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -189,6 +190,20 @@ func configuredSearchTestClient(t *testing.T, handler func(*http.Request) (*http
 
 func decodeSearchVariables(t *testing.T, req *http.Request) map[string]any {
 	t.Helper()
+	// Search POSTs its GraphQL body; other timeline ops still GET.
+	if req.Method == http.MethodPost {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		var envelope struct {
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Fatalf("decode body %q: %v", body, err)
+		}
+		return envelope.Variables
+	}
 	raw := req.URL.Query().Get("variables")
 	if raw == "" {
 		t.Fatal("request has no variables parameter")
@@ -209,10 +224,11 @@ func TestFetchSearchTimelineSendsTransactionHeaderThatBookmarksOmits(t *testing.
 	if _, err := search.FetchSearchTimeline(context.Background(), "go tui", "", 25); err != nil {
 		t.Fatal(err)
 	}
-	// X answers SearchTimeline with a bodyless 404 when this header is absent,
-	// which is indistinguishable from a dead endpoint at the call site.
-	if searchHeader == "" {
-		t.Fatal("search sent no X-Client-Transaction-Id; the live endpoint would 404")
+	// Search now travels as a POST, which X answers without the transaction
+	// header. Minting the header costs an x.com/home round trip and breaks on
+	// accounts whose pages no longer carry the chunk map it mines.
+	if searchHeader != "" {
+		t.Fatalf("search POST sent X-Client-Transaction-Id = %q; the POST form works without it", searchHeader)
 	}
 
 	var bookmarksHeader string
@@ -228,6 +244,6 @@ func TestFetchSearchTimelineSendsTransactionHeaderThatBookmarksOmits(t *testing.
 		t.Fatal(err)
 	}
 	if bookmarksHeader != "" {
-		t.Fatalf("bookmarks sent X-Client-Transaction-Id = %q; only search needs it and minting one costs a round trip", bookmarksHeader)
+		t.Fatalf("bookmarks sent X-Client-Transaction-Id = %q; minting one costs a round trip", bookmarksHeader)
 	}
 }
