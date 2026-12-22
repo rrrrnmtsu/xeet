@@ -31,6 +31,9 @@ func (m Model) View() string {
 	if m.mode == modeListPicker {
 		return m.viewListPicker()
 	}
+	if m.mode == modeColumns {
+		return m.viewColumnManager()
+	}
 	if m.mode == modeReply {
 		return m.viewReply()
 	}
@@ -57,8 +60,8 @@ func (m Model) View() string {
 }
 
 func (m Model) viewColumns() string {
-	first, count := m.visibleColumnRange()
-	width := columnContentWidth(m.width, count)
+	layout := m.layout()
+	first, count, width := layout.first, layout.count, layout.width
 	blocks := make([]string, 0, count)
 	for index := first; index < first+count; index++ {
 		c := &m.columns[index]
@@ -80,7 +83,7 @@ func (m Model) viewColumns() string {
 	}
 
 	joined := lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
-	totalWidth := width*count + columnGutter*(count-1)
+	totalWidth := layout.width*layout.count + columnGutter*(layout.count-1)
 	hidden := len(m.columns) - count
 	footer := m.footerAtWidth(width)
 	if hidden > 0 {
@@ -88,8 +91,7 @@ func (m Model) viewColumns() string {
 	}
 	body := m.screenHeader(totalWidth) + "\n" + joined + "\n" +
 		lipgloss.NewStyle().Foreground(muted).Width(totalWidth).Align(lipgloss.Center).Render(footer)
-	left := max(0, (m.width-totalWidth)/2)
-	return lipgloss.NewStyle().MarginLeft(left).Render(body)
+	return lipgloss.NewStyle().MarginLeft(layout.left).Render(body)
 }
 
 func (m Model) shell(center, footer string) string {
@@ -237,7 +239,7 @@ func (m Model) footerAtWidth(width int) string {
 	if m.cur().expanded {
 		return fmt.Sprintf("%d/%d · e collapse · o browser · ? help", position, len(m.cur().posts))
 	}
-	return fmt.Sprintf("%d/%d · enter replies · e read · r reply · ? help", position, len(m.cur().posts))
+	return fmt.Sprintf("%d/%d · enter replies · e read · r reply · X columns · ? help", position, len(m.cur().posts))
 }
 
 func (m Model) footerWithHiddenColumns(width, hidden int, base string) string {
@@ -883,7 +885,7 @@ func (m Model) viewHelp() string {
 	if w > 54 {
 		w = 54
 	}
-	keys := "\n\n↑ / k       previous\n↓ / j       next\nctrl+d/u    jump five\nf           for you / following\nb           bookmarks / for you\n@           next account\n/           search\nL           lists\nl           like / unlike\nr           reply\nR           refresh\nenter       open replies\ne / space   read full post\ni           zoom image\nA           image alt text\no           open in browser\ny           copy link\nP           new post\ng / G       top / bottom\nctrl+l      redraw screen\nq           quit"
+	keys := "\n\n↑ / k       previous\n↓ / j       next\nctrl+d/u    jump five\nf           for you / following\nb           bookmarks / for you\n@           next account\n/           search\nL           lists\nl           like / unlike\nr           reply\nR           refresh\nenter       open replies\ne / space   read full post\ni           zoom image\nA           image alt text\no           open in browser\ny           copy link\nP           new post\nX           columns layout\nM           mouse on / off\ng / G       top / bottom\nctrl+l      redraw screen\nq           quit"
 	if m.mode == modeThread {
 		keys = "\n\n↑ / k       previous\n↓ / j       next\nctrl+d/u    jump five\n/           search\nl           like / unlike\nr           reply to selected\nR           refresh replies\ne / space   read full post\ni           zoom image\nA           image alt text\no           open in browser\ny           copy link\ng / G       top / bottom\nctrl+l      redraw screen\nesc         back to timeline\nq           quit"
 	}

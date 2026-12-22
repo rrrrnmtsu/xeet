@@ -1,0 +1,189 @@
+package timeline
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/melqtx/xeet/pkg/api"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// layoutLines renders the current frame and splits it into rows, the surface
+// mouse coordinates land on.
+func layoutLines(t *testing.T, m Model) []string {
+	t.Helper()
+	return strings.Split(m.View(), "\n")
+}
+
+func loadFeed(t *testing.T, m Model, count int) Model {
+	t.Helper()
+	return update(t, m, pageMsg{page: &api.TimelinePage{Posts: posts(count)}})
+}
+
+func mouseClick(x, y int) tea.MouseMsg {
+	return tea.MouseMsg(tea.MouseEvent{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+}
+
+func mouseWheel(x, y int, button tea.MouseButton) tea.MouseMsg {
+	return tea.MouseMsg(tea.MouseEvent{X: x, Y: y, Action: tea.MouseActionPress, Button: button})
+}
+
+func indexInLines(lines []string, needle string) int {
+	for i, line := range lines {
+		if strings.Contains(line, needle) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestLayoutMatchesRenderedSingleColumn(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 10)
+
+	layout := m.layout()
+	lines := layoutLines(t, m)
+	if layout.top >= len(lines) {
+		t.Fatalf("layout top %d past %d rendered lines", layout.top, len(lines))
+	}
+	want := layout.top + m.cur().viewport.YOffset + m.cur().starts[0]
+	if got := indexInLines(lines, "@cat"); got != want {
+		t.Fatalf("first post handle at line %d, layout says %d", got, want)
+	}
+	if layout.left < 0 || strings.Index(lines[0], "xeet") < layout.left {
+		t.Fatalf("header margin %d not honored in frame", layout.left)
+	}
+}
+
+func TestLayoutMatchesRenderedColumns(t *testing.T) {
+	m := New()
+	m.width, m.height = 140, 30
+	m.configureColumns([]ColumnSpec{{Kind: FeedForYou}, {Kind: FeedFollowing}, {Kind: FeedBookmarks}})
+	m.resize()
+	for i := range m.columns {
+		m.columns[i].loading = false
+		m.columns[i].posts = posts(3)
+		m.syncFeedColumn(&m.columns[i], m.layout().width, i == m.focus)
+	}
+
+	layout := m.layout()
+	lines := layoutLines(t, m)
+	if layout.count != 3 {
+		t.Fatalf("visible columns = %d, want 3", layout.count)
+	}
+	// Each column's header label sits on the row above the viewport and
+	// inside that column's x-range.
+	for i, label := range []string{"for you", "following", "bookmarks"} {
+		row := lines[layout.top-1]
+		at := strings.Index(row, label)
+		if at < 0 {
+			t.Fatalf("column %d label %q missing from header row", i, label)
+		}
+		start := layout.left + i*(layout.width+layout.gutter)
+		if at < start || at >= start+layout.width {
+			t.Fatalf("column %d label at %d, x-range is [%d,%d)", i, at, start, start+layout.width)
+		}
+	}
+	want := layout.top + m.columns[0].viewport.YOffset + m.columns[0].starts[0]
+	if got := indexInLines(lines, "@cat"); got != want {
+		t.Fatalf("first post handle at line %d, layout says %d", got, want)
+	}
+}
+
+func TestClickSelectsPostAndClickAgainOpensThread(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 10)
+	layout := m.layout()
+
+	y := layout.top + m.cur().starts[2]
+	m = update(t, m, mouseClick(layout.left+5, y))
+	if m.cur().selected != 2 {
+		t.Fatalf("click selected %d, want 2", m.cur().selected)
+	}
+	// A second click on the already-selected post is enter.
+	m = update(t, m, mouseClick(layout.left+5, y))
+	if m.mode != modeThread || !m.cur().threadLoading {
+		t.Fatalf("second click did not open the thread (mode=%d)", m.mode)
+	}
+}
+
+func TestClickColumnHeaderMovesFocus(t *testing.T) {
+	m := New()
+	m.width, m.height = 140, 30
+	m.configureColumns([]ColumnSpec{{Kind: FeedForYou}, {Kind: FeedFollowing}})
+	m.resize()
+	layout := m.layout()
+	if layout.count != 2 {
+		t.Fatalf("visible columns = %d", layout.count)
+	}
+	x := layout.left + (layout.width + layout.gutter) + 2
+	m = update(t, m, mouseClick(x, layout.top-1))
+	if m.focus != 1 {
+		t.Fatalf("header click left focus on %d", m.focus)
+	}
+}
+
+func TestWheelScrollsHoveredColumn(t *testing.T) {
+	m := New()
+	m.width, m.height = 140, 30
+	m.configureColumns([]ColumnSpec{{Kind: FeedForYou}, {Kind: FeedFollowing}})
+	m.resize()
+	for i := range m.columns {
+		m.columns[i].loading = false
+		m.columns[i].posts = posts(10)
+		m.syncFeedColumn(&m.columns[i], m.layout().width, i == m.focus)
+	}
+	layout := m.layout()
+	x := layout.left + (layout.width + layout.gutter) + 2 // over the second pane
+	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelDown))
+	if m.focus != 1 || m.cur().selected != 1 {
+		t.Fatalf("wheel down: focus=%d selected=%d", m.focus, m.cur().selected)
+	}
+	m = update(t, m, mouseWheel(x, layout.top, tea.MouseButtonWheelUp))
+	if m.cur().selected != 0 {
+		t.Fatalf("wheel up did not return: selected=%d", m.cur().selected)
+	}
+}
+
+func TestMouseToggleKey(t *testing.T) {
+	m := New()
+	if !m.mouseOn {
+		t.Fatal("mouse should start on")
+	}
+	m = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
+	if m.mouseOn {
+		t.Fatal("M did not turn the mouse off")
+	}
+	// With the mouse off, clicks must be inert.
+	m = loadFeed(t, m, 5)
+	layout := m.layout()
+	m = update(t, m, mouseClick(layout.left+5, layout.top+m.cur().starts[2]))
+	if m.cur().selected != 0 {
+		t.Fatalf("click moved the selection while mouse was off: %d", m.cur().selected)
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
+	m = next.(Model)
+	if !m.mouseOn || cmd == nil {
+		t.Fatal("second M did not re-enable the mouse")
+	}
+	if msg := cmd(); msg == nil {
+		t.Fatal("second M produced no command")
+	}
+}
+
+func TestMouseEventsIgnoredWhileTyping(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 5)
+	m = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = update(t, m, mouseClick(10, 10))
+	if m.mode != modeSearch {
+		t.Fatalf("click disturbed the search input (mode=%d)", m.mode)
+	}
+}
