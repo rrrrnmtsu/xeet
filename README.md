@@ -117,7 +117,12 @@ echo "piped in" | xeet post           # reads stdin
 xeet post "photos" -i one.png -i two.jpg
 xeet post --image meme.png             # image-only, no text
 xeet post "a reply" --reply 1234567890
+xeet read https://x.com/alice/status/123   # read one post + replies as text
+xeet search "go tui" --limit 40            # one-shot research output
 ```
+
+driving it from an agent or a script? see [docs/agent-cli.md](docs/agent-cli.md)
+for the read/search/post one-shots and the MCP surface.
 
 if your session feels off:
 

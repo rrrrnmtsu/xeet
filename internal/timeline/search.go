@@ -17,6 +17,7 @@ func (m *Model) beginSearch() tea.Cmd {
 func (m Model) cancelSearch() (tea.Model, tea.Cmd) {
 	m.mode = m.searchReturn
 	m.searchInput.Blur()
+	m.colmanPendingAdd = false
 	m.syncViewport()
 	m.ensureSelectedVisible()
 	return m, m.imageRepaint(m.requestPreviews())
@@ -54,8 +55,12 @@ func (m Model) updateSearch(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if query == "" {
 				return m.cancelSearch()
 			}
-			m.cur().searchQuery = query
 			m.searchInput.Blur()
+			if m.colmanPendingAdd {
+				m.mode = modeColumns
+				return m, m.handleColumnManagerAddSearch(query)
+			}
+			m.cur().searchQuery = query
 			m.mode = modeFeed
 			return m, m.setFeed(FeedSearch)
 		}

@@ -75,6 +75,7 @@ const (
 	modeReply
 	modeSearch
 	modeListPicker
+	modeColumns
 )
 
 type Model struct {
@@ -106,6 +107,11 @@ type Model struct {
 
 	mode              mode
 	replyReturn       mode
+	mouseOn           bool
+	colSel            int
+	colmanAdding      bool
+	colmanKindSel     int
+	colmanPendingAdd  bool
 	replyEditor       textarea.Model
 	replyPost         api.TimelinePost
 	replyAccountID    string
@@ -222,7 +228,7 @@ func NewWithImageMode(requested string) Model {
 		width: 80, height: 24, imageMode: mode, imageNote: note,
 		liking: map[string]bool{}, previews: map[string]previewState{},
 		spinner: s, columns: []column{newColumn(0)},
-		nextColID: 1, replyEditor: editor, searchInput: search,
+		nextColID: 1, mouseOn: true, replyEditor: editor, searchInput: search,
 	}
 }
 
@@ -296,7 +302,7 @@ func Run(ctx context.Context, images string, specs []ColumnSpec) (Action, error)
 		}
 	}
 	m.clipboardOK = clip.Init() == nil
-	result, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	result, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithMouseCellMotion()).Run()
 	// Native previews leave PNGs in the temp directory, so they get cleaned up
 	// on every exit path, including an interrupt.
 	if final, ok := result.(Model); ok {
@@ -501,6 +507,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateListPicker(msg)
 	case modeThread:
 		return m.updateThread(msg)
+	case modeColumns:
+		return m.updateColumnManager(msg)
 	}
 
 	switch msg := msg.(type) {
@@ -528,6 +536,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.nameListColumns(msg.accountID, msg.lists)
 		}
 		return m, nil
+	case tea.MouseMsg:
+		return m.handleMouse(tea.MouseEvent(msg))
 	}
 
 	key, ok := msg.(tea.KeyMsg)
@@ -612,20 +622,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.action = Action{Kind: ActionCompose}
 		return m, tea.Quit
 	case "enter":
-		if post, ok := m.currentPost(); ok {
-			m.cur().feedSelected = m.cur().selected
-			m.mode = modeThread
-			m.cur().threadRootID = post.ID
-			m.cur().threadPosts = []api.ConversationPost{{TimelinePost: post}}
-			m.cur().threadCursor = ""
-			m.cur().threadLoading = true
-			m.cur().threadErr = nil
-			m.cur().selected = 0
-			m.cur().expanded = false
-			m.cur().viewport.YOffset = 0
-			m.syncViewport()
-			return m, m.imageRepaint(tea.Batch(m.spinner.Tick, m.requestThread("", false), m.requestPreviews()))
-		}
+		return m, m.openSelectedThread()
 	case " ", "e":
 		if len(m.cur().posts) > 0 {
 			m.cur().expanded = !m.cur().expanded
@@ -643,8 +640,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toggleSelectedLike()
 	case "y":
 		return m, m.copySelectedLink()
+	case "X":
+		return m, m.beginColumnManager()
+	case "M":
+		m.mouseOn = !m.mouseOn
+		if m.mouseOn {
+			return m, m.imageRepaint(tea.Batch(tea.EnableMouseCellMotion, m.showToast("mouse on")))
+		}
+		return m, m.imageRepaint(tea.Batch(tea.DisableMouse, m.showToast("mouse off")))
 	}
 	return m, nil
+}
+
+// openSelectedThread is the enter action: descend into the selected post's
+// replies inside the focused column.
+func (m *Model) openSelectedThread() tea.Cmd {
+	post, ok := m.currentPost()
+	if !ok {
+		return nil
+	}
+	m.cur().feedSelected = m.cur().selected
+	m.mode = modeThread
+	m.cur().threadRootID = post.ID
+	m.cur().threadPosts = []api.ConversationPost{{TimelinePost: post}}
+	m.cur().threadCursor = ""
+	m.cur().threadLoading = true
+	m.cur().threadErr = nil
+	m.cur().selected = 0
+	m.cur().expanded = false
+	m.cur().viewport.YOffset = 0
+	m.syncViewport()
+	return m.imageRepaint(tea.Batch(m.spinner.Tick, m.requestThread("", false), m.requestPreviews()))
 }
 
 // The handlers below back both the feed and a thread. Both lists render the

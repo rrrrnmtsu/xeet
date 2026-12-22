@@ -53,6 +53,7 @@ func (m *Model) beginListPicker() tea.Cmd {
 func (m Model) cancelListPicker() (tea.Model, tea.Cmd) {
 	m.mode = m.listReturn
 	m.listPickerLoading = false
+	m.colmanPendingAdd = false
 	m.syncViewport()
 	m.ensureSelectedVisible()
 	return m, m.imageRepaint(m.requestPreviews())
@@ -115,9 +116,13 @@ func (m Model) updateListPicker(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		selected := m.listPicker[m.listPickerSel]
+		m.listPickerLoading = false
+		if m.colmanPendingAdd {
+			m.mode = modeColumns
+			return m, m.handleColumnManagerAddList(selected)
+		}
 		m.cur().listID = selected.ID
 		m.cur().listName = selected.Name
-		m.listPickerLoading = false
 		m.mode = modeFeed
 		return m, m.setFeed(FeedList)
 	}

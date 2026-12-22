@@ -46,11 +46,25 @@ type TimelinePost struct {
 	Liked           bool
 	InReplyToID     string
 	ConversationID  string
+	// Links carries the t.co → real URL pairs from the post's entities, so
+	// callers that reprint the text can hand out readable destinations.
+	Links []TimelineLink
 }
 
 type TimelinePage struct {
 	Posts  []TimelinePost
 	Cursor string
+}
+
+// TimelineLink is one URL X shortened to a t.co link inside the post text.
+// Expanded is the author's original destination; Media marks the shortenings
+// for attachments, which the caller prints separately and should drop from
+// the text.
+type TimelineLink struct {
+	Short    string
+	Expanded string
+	Display  string
+	Media    bool
 }
 
 var timelineFeatures = map[string]bool{
@@ -223,9 +237,17 @@ func (c *WebClient) doTimelineOp(ctx context.Context, operation, qid string, var
 		if withTransactionID && c.transactionID != nil {
 			transactionID, err := c.transactionID(ctx, req.Method, req.URL.Path)
 			if err != nil {
-				return nil, fmt.Errorf("generate X transaction id: %w", err)
+				// The generator mines its signing state from the webpack chunk
+				// map on x.com/home, and X's x-web rollout stopped serving one
+				// on some accounts' pages. Reads without the header have been
+				// accepted throughout that rollout (verified against search in
+				// December 2026), so degrading to headerless beats failing the
+				// whole call: if X starts rejecting headerless reads, the
+				// response itself will say so as a 404.
+				req.Header.Del("X-Client-Transaction-Id")
+			} else {
+				req.Header.Set("X-Client-Transaction-Id", transactionID)
 			}
-			req.Header.Set("X-Client-Transaction-Id", transactionID)
 		}
 		return req, nil
 	}, true, 20<<20)
@@ -380,6 +402,39 @@ func parseTimelineItem(item map[string]any) (TimelinePost, bool) {
 	}
 	if views, ok := result["views"].(map[string]any); ok {
 		post.ViewCount, _ = views["count"].(string)
+	}
+	if views, ok := result["views"].(map[string]any); ok {
+		post.ViewCount, _ = views["count"].(string)
+	}
+	if entities, ok := legacy["entities"].(map[string]any); ok {
+		if urls, ok := entities["urls"].([]any); ok {
+			for _, raw := range urls {
+				item, _ := raw.(map[string]any)
+				short, _ := item["url"].(string)
+				expanded, _ := item["expanded_url"].(string)
+				if short == "" || expanded == "" {
+					continue
+				}
+				display, _ := item["display_url"].(string)
+				post.Links = append(post.Links, TimelineLink{Short: short, Expanded: expanded, Display: display})
+			}
+		}
+	}
+	if extendedEntities, ok := legacy["extended_entities"].(map[string]any); ok {
+		if media, ok := extendedEntities["media"].([]any); ok {
+			for _, raw := range media {
+				item, _ := raw.(map[string]any)
+				// X embeds one t.co link per attachment in the text and lists
+				// the attachment itself separately. Record the pair so callers
+				// can drop the redundant shortening instead of printing it.
+				short, _ := item["url"].(string)
+				mediaURL, _ := item["media_url_https"].(string)
+				if short == "" || mediaURL == "" {
+					continue
+				}
+				post.Links = append(post.Links, TimelineLink{Short: short, Expanded: mediaURL, Display: "media", Media: true})
+			}
+		}
 	}
 
 	core, _ := result["core"].(map[string]any)
