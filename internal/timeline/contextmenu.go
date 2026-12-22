@@ -35,11 +35,16 @@ func (m Model) contextMenuItems() []menuItem {
 	}
 	copyText := menuItem{label: "copy post text", hint: "c", run: func(m *Model) tea.Cmd { return m.copySelectedText() }}
 	if m.mode == modeThread {
-		items := []menuItem{
-			{label: m.expandLabel(), hint: "enter", run: func(m *Model) tea.Cmd {
+		var items []menuItem
+		if len(m.cur().threadAncestors) > 0 {
+			items = append(items, menuItem{label: "open parent thread", hint: "p",
+				run: func(m *Model) tea.Cmd { return m.openParentThread() }})
+		}
+		items = append(items,
+			menuItem{label: m.expandLabel(), hint: "enter", run: func(m *Model) tea.Cmd {
 				return m.toggleExpanded()
 			}},
-			{label: "reply to selected", hint: "r", run: func(m *Model) tea.Cmd {
+			menuItem{label: "reply to selected", hint: "r", run: func(m *Model) tea.Cmd {
 				if post, ok := m.currentPost(); ok {
 					model, cmd := m.beginReply(post)
 					*m = model.(Model)
@@ -47,10 +52,10 @@ func (m Model) contextMenuItems() []menuItem {
 				}
 				return nil
 			}},
-			{label: m.likeLabel(), hint: "l", run: func(m *Model) tea.Cmd { return m.toggleSelectedLike() }},
+			menuItem{label: m.likeLabel(), hint: "l", run: func(m *Model) tea.Cmd { return m.toggleSelectedLike() }},
 			copyText,
-			{label: "open in browser", hint: "o", run: func(m *Model) tea.Cmd { return m.openSelected() }},
-		}
+			menuItem{label: "open in browser", hint: "o", run: func(m *Model) tea.Cmd { return m.openSelected() }},
+		)
 		items = append(items, media()...)
 		items = append(items, menuItem{label: "copy link", hint: "y", run: func(m *Model) tea.Cmd { return m.copySelectedLink() }})
 		return items

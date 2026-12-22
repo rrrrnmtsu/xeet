@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/melqtx/xeet/pkg/config"
@@ -93,6 +94,8 @@ type WebClient struct {
 	transactionIDs      *transactionIDGenerator
 	transactionID       func(context.Context, string, string) (string, error)
 	discover            func(context.Context, string, string, string) (string, error)
+	ssrMu               sync.Mutex
+	ssrRecords          map[string]ssrRecord
 }
 
 // httpResult is one completed HTTP exchange: everything callers need to

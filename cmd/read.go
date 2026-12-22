@@ -14,10 +14,11 @@ import (
 )
 
 var (
-	readAccount   string
-	readJSON      bool
-	readPages     int
-	readNoReplies bool
+	readAccount     string
+	readJSON        bool
+	readPages       int
+	readNoReplies   bool
+	readNoAncestors bool
 )
 
 var readCmd = &cobra.Command{
@@ -45,6 +46,7 @@ func init() {
 	readCmd.Flags().BoolVar(&readJSON, "json", false, "emit the conversation as JSON instead of text")
 	readCmd.Flags().IntVar(&readPages, "pages", 1, "how many TweetDetail pages to fetch (1-5)")
 	readCmd.Flags().BoolVar(&readNoReplies, "no-replies", false, "print only the focal post")
+	readCmd.Flags().BoolVar(&readNoAncestors, "no-ancestors", false, "skip backfilling the parent chain when X omits it")
 	rootCmd.AddCommand(readCmd)
 }
 
@@ -86,6 +88,13 @@ func runRead(cmd *cobra.Command, args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	// When X returned a reply without its parent chain, walk the InReplyToID
+	// links so the context is still shown; --no-ancestors skips the extra
+	// requests.
+	if !readNoAncestors && len(conversation.Ancestors) == 0 &&
+		len(conversation.Posts) > 0 && conversation.Posts[0].InReplyToID != "" {
+		conversation.Ancestors = client.FetchAncestors(ctx, conversation.Posts[0].TimelinePost, 3)
 	}
 	if readNoReplies && len(conversation.Posts) > 0 {
 		conversation.Posts = conversation.Posts[:1]
@@ -162,8 +171,12 @@ func printPostText(out interface{ Write([]byte) (int, error) }, post api.Timelin
 		displayNameOrSomeone(post), post.Handle, stamp(post.CreatedAt), post.Handle, post.ID)
 	header = indent + marker + header
 	fmt.Fprintln(out, header)
-	if strings.TrimSpace(post.Text) != "" {
-		for _, line := range strings.Split(post.Text, "\n") {
+	text := post.Text
+	if len(post.Media) > 0 {
+		text = stripTrailingMediaShortLink(text)
+	}
+	if strings.TrimSpace(text) != "" {
+		for _, line := range strings.Split(text, "\n") {
 			line = strings.Join(strings.Fields(line), " ")
 			if line == "" {
 				fmt.Fprintln(out)
@@ -209,6 +222,20 @@ func expandLinks(line string, links []api.TimelineLink) string {
 		}
 	}
 	return strings.TrimSpace(line)
+}
+
+// stripTrailingMediaShortLink drops the t.co attachment link X appends to a
+// post's text: media is printed as its own lines. x-web posts carry no entity
+// mapping for that shortening, so the trailing-link shape is the only signal.
+func stripTrailingMediaShortLink(text string) string {
+	trimmed := strings.TrimRight(text, " \t\n")
+	if index := strings.LastIndex(trimmed, " https://t.co/"); index >= 0 && !strings.Contains(trimmed[index+1:], " ") {
+		return strings.TrimRight(trimmed[:index], " \t\n")
+	}
+	if strings.HasPrefix(trimmed, "https://t.co/") && !strings.Contains(trimmed, " ") {
+		return ""
+	}
+	return text
 }
 
 func displayNameOrSomeone(post api.TimelinePost) string {

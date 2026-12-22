@@ -100,3 +100,72 @@ func TestGetXPostEmptyWhenPostMissing(t *testing.T) {
 }
 
 var _ = context.Background
+
+func TestGetXPostNextCursorRoundTrip(t *testing.T) {
+	fake := &fakeSession{threads: map[string]*api.ConversationPage{
+		"123:": {
+			Posts:  []api.ConversationPost{{TimelinePost: api.TimelinePost{ID: "123", Text: "focal"}, Depth: 0}},
+			Cursor: "CUR1",
+		},
+		"123:CUR1": {
+			Posts: []api.ConversationPost{{TimelinePost: api.TimelinePost{ID: "125", Text: "r2"}, Depth: 1}},
+		},
+	}}
+	h := newHarness(t, twoAccountStore(), fake, nil)
+	_, raw := h.call(ToolGetPost, map[string]any{"post_id": "123", "account_id": "@alice"})
+	var first ThreadResult
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !first.HasMore || first.NextCursor == nil {
+		t.Fatalf("first call: has_more=%v cursor=%v", first.HasMore, first.NextCursor)
+	}
+	_, raw = h.call(ToolGetPost, map[string]any{"post_id": "123", "account_id": "@alice", "cursor": *first.NextCursor})
+	var second ThreadResult
+	if err := json.Unmarshal([]byte(raw), &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != StatusOK || len(second.Replies) != 1 || second.Replies[0].ID != "125" || second.HasMore {
+		t.Fatalf("second call: %+v", second)
+	}
+	// A cursor issued for another post is rejected.
+	result, raw := h.call(ToolGetPost, map[string]any{"post_id": "999", "account_id": "@alice", "cursor": *first.NextCursor})
+	if !result.IsError {
+		t.Fatalf("foreign cursor was accepted: %s", raw)
+	}
+}
+
+func TestGetXUserReturnsProfileAndPosts(t *testing.T) {
+	fake := &fakeSession{
+		users: map[string]*api.User{"alice": {ID: "42", Handle: "alice", Name: "Alice", Bio: "hi", Followers: 10}},
+		userPosts: map[string]page{
+			"alice:": {posts: []api.TimelinePost{
+				{ID: "1", Handle: "alice", Text: "p1"},
+				{ID: "2", Handle: "alice", Text: "p2"},
+			}, cursor: "NEXT"},
+		},
+	}
+	h := newHarness(t, twoAccountStore(), fake, nil)
+	result, raw := h.call(ToolGetUser, map[string]any{"handle": "https://x.com/alice", "account_id": "@alice", "limit": 1})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", raw)
+	}
+	var parsed UserResult
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Status != StatusOK || parsed.User == nil || parsed.User.Handle != "alice" || parsed.User.Followers != 10 {
+		t.Fatalf("result = %+v", parsed)
+	}
+	if len(parsed.Posts) != 1 || parsed.Posts[0].ID != "1" || !parsed.HasMore || parsed.NextCursor == nil {
+		t.Fatalf("posts=%+v has_more=%v cursor=%v", parsed.Posts, parsed.HasMore, parsed.NextCursor)
+	}
+}
+
+func TestGetXUserRejectsBadHandle(t *testing.T) {
+	h := newHarness(t, twoAccountStore(), &fakeSession{}, nil)
+	result, raw := h.call(ToolGetUser, map[string]any{"handle": "https://example.com/alice", "account_id": "@alice"})
+	if !result.IsError || !strings.Contains(raw, string(CodeInvalidArgument)) {
+		t.Fatalf("expected invalid argument failure: %s", raw)
+	}
+}

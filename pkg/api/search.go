@@ -20,6 +20,16 @@ const searchOperation = "SearchTimeline"
 // and answers 200 without the header (verified December 2026), so search
 // degrades to it instead of depending on the generator's fate.
 func (c *WebClient) FetchSearchTimeline(ctx context.Context, query, cursor string, count int) (*TimelinePage, error) {
+	return c.fetchSearchTimeline(ctx, query, cursor, count, "Top")
+}
+
+// FetchSearchLatest is FetchSearchTimeline with X's Latest (chronological)
+// ranking instead of the default Top ranking.
+func (c *WebClient) FetchSearchLatest(ctx context.Context, query, cursor string, count int) (*TimelinePage, error) {
+	return c.fetchSearchTimeline(ctx, query, cursor, count, "Latest")
+}
+
+func (c *WebClient) fetchSearchTimeline(ctx context.Context, query, cursor string, count int, product string) (*TimelinePage, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, errors.New("search query is empty")
 	}
@@ -43,7 +53,7 @@ func (c *WebClient) FetchSearchTimeline(ctx context.Context, query, cursor strin
 			"rawQuery":    query,
 			"count":       count,
 			"querySource": "typed_query",
-			"product":     "Top",
+			"product":     product,
 		}
 		if cursor != "" {
 			variables["cursor"] = cursor

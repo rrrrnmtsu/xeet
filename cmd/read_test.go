@@ -137,7 +137,7 @@ func TestSearchUpToStopsAtLimitAndCursor(t *testing.T) {
 	client := stubSearchClient{pages: []*api.TimelinePage{
 		page("1", "2", "3"), page("3", "4", "5"),
 	}}
-	results, err := searchUpTo(t.Context(), &client, "q", 5, 5)
+	results, err := searchUpTo(t.Context(), &client, "q", 5, 5, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,17 @@ type stubSearchClient struct {
 }
 
 func (s *stubSearchClient) FetchSearchTimeline(_ context.Context, _, cursor string, _ int) (*api.TimelinePage, error) {
-	s.calls = append(s.calls, cursor)
+	s.calls = append(s.calls, "top:"+cursor)
+	if len(s.pages) == 0 {
+		return &api.TimelinePage{}, nil
+	}
+	page := s.pages[0]
+	s.pages = s.pages[1:]
+	return page, nil
+}
+
+func (s *stubSearchClient) FetchSearchLatest(_ context.Context, _, cursor string, _ int) (*api.TimelinePage, error) {
+	s.calls = append(s.calls, "latest:"+cursor)
 	if len(s.pages) == 0 {
 		return &api.TimelinePage{}, nil
 	}

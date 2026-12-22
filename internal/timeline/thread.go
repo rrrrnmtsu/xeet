@@ -31,6 +31,12 @@ func fetchThread(parent context.Context, accountID, tweetID, cursor string, more
 		defer cancel()
 		client := api.NewWebClient(cfg)
 		page, err := client.FetchTweetDetail(ctx, tweetID, cursor, 40)
+		if err == nil && !more && page != nil && len(page.Ancestors) == 0 &&
+			len(page.Posts) > 0 && page.Posts[0].InReplyToID != "" {
+			// X omitted the parent chain; walk up so the thread still shows
+			// what the focal post was answering.
+			page.Ancestors = client.FetchAncestors(ctx, page.Posts[0].TimelinePost, 3)
+		}
 		if client.ApplyRefreshedQueryIDs(cfg) {
 			_ = mgr.SaveQueryIDs(cfg)
 		}
@@ -44,10 +50,11 @@ func (m *Model) requestThread(cursor string, more bool) tea.Cmd {
 	return fetchThread(m.requestContext(), c.accountID, c.threadRootID, cursor, more, c.threadSeq, c.id)
 }
 
-// threadWatchInterval is how often an open thread re-reads its first page
+// ThreadWatchInterval is how often an open thread re-reads its first page
 // silently to notice new replies. Applying them is left to R, so a watch hit
-// never moves what the user is reading.
-const threadWatchInterval = 30 * time.Second
+// never moves what the user is reading. The timeline command's
+// --watch-interval flag overrides it.
+var ThreadWatchInterval = 30 * time.Second
 
 type threadWatchTickMsg struct {
 	colID  int
@@ -55,7 +62,7 @@ type threadWatchTickMsg struct {
 }
 
 func threadWatchTick(colID int, rootID string) tea.Cmd {
-	return tea.Tick(threadWatchInterval, func(time.Time) tea.Msg {
+	return tea.Tick(ThreadWatchInterval, func(time.Time) tea.Msg {
 		return threadWatchTickMsg{colID: colID, rootID: rootID}
 	})
 }
@@ -360,12 +367,29 @@ func (m Model) updateThread(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.showAltText()
 	case "i":
 		return m, m.zoomSelected()
+	case "p":
+		return m, m.openParentThread()
 	case "l":
 		return m, m.toggleSelectedLike()
 	case "y":
 		return m, m.copySelectedLink()
 	}
 	return m, nil
+}
+
+// openParentThread re-roots the view on the nearest ancestor when X supplied
+// (or backfill found) one, keeping the grandparents already known as the new
+// thread's context.
+func (m *Model) openParentThread() tea.Cmd {
+	c := m.cur()
+	ancestors := c.threadAncestors
+	if len(ancestors) == 0 {
+		return m.showInfo("no parent thread known")
+	}
+	parent := ancestors[len(ancestors)-1]
+	cmd := m.openThreadRoot(parent.TimelinePost)
+	m.cur().threadAncestors = append([]api.ConversationPost(nil), ancestors[:len(ancestors)-1]...)
+	return cmd
 }
 
 func (m *Model) moveThreadSelection(target int) {

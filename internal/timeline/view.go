@@ -821,7 +821,11 @@ func (m Model) viewSearch() string {
 	title := lipgloss.NewStyle().Foreground(pink).Bold(true).Render("search")
 	input := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(blue).
 		Padding(0, 1).Width(w - 4).Render(m.searchInput.View())
-	hint := lipgloss.NewStyle().Foreground(muted).Render("enter: search · esc: cancel")
+	ranking := "Top"
+	if m.searchTargetColumn().searchLatest {
+		ranking = "Latest"
+	}
+	hint := lipgloss.NewStyle().Foreground(muted).Render("enter: search · tab: " + ranking + " (Top/Latest) · esc: cancel")
 	content := title + "\n\n" + input + "\n\n" + hint
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
 }
@@ -983,14 +987,10 @@ func (m Model) viewAltText() string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 }
 
-func (m Model) viewHelp() string {
-	w := columnContentWidth(m.width, 1)
-	if w > 54 {
-		w = 54
-	}
+func (m Model) helpKeysText() string {
 	keys := "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  enter        open replies\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply\n  l            like / unlike\n  R            refresh\n  P            new post\nfeed\n  f / b        for you ↔ following / bookmarks\n  /            search\n  L            lists\n  @            next account\n  X            columns layout\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	if m.mode == modeThread {
-		keys = "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  esc          back to timeline\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply to selected\n  l            like / unlike\n  R            refresh replies\nfeed\n  /            search\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
+		keys = "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  esc          back to timeline\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply to selected\n  l            like / unlike\n  R            refresh replies\n  p            open parent thread\nfeed\n  /            search\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	}
 	if m.height < 25 {
 		keys = "\n\nj/k move · g/G ends · f feed\nl like · r reply · y copy\nenter replies · e read · i zoom · A alt text\nR refresh · o browser\nP new · / search · @ account\nL lists · b saved · q quit"
@@ -998,6 +998,10 @@ func (m Model) viewHelp() string {
 			keys = "\n\nj/k move · g/G ends\nl like · r reply · y copy\ne read · i zoom · A alt text\nR refresh · o browser · / search\nesc back · q quit"
 		}
 	}
+	return keys
+}
+
+func (m Model) helpImagesText() string {
 	images := "images: " + string(m.imageMode)
 	if m.height >= 25 {
 		// The reason for a downgraded renderer is long; the compact layout
@@ -1009,9 +1013,64 @@ func (m Model) viewHelp() string {
 	} else {
 		images += " · N"
 	}
-	body := lipgloss.NewStyle().Foreground(pink).Bold(true).Render("timeline keys") + keys +
-		"\n\n" + lipgloss.NewStyle().Foreground(muted).Width(max(20, w-12)).Render(images) +
-		"\n\n" + lipgloss.NewStyle().Foreground(muted).Render("? or esc close")
+	return images
+}
+
+// helpKeyLines is the full help's title and key list; it scrolls when the
+// terminal is too short for all of it.
+func (m Model) helpKeyLines() []string {
+	title := lipgloss.NewStyle().Foreground(pink).Bold(true).Render("timeline keys")
+	lines := []string{title}
+	return append(lines, strings.Split(strings.TrimLeft(m.helpKeysText(), "\n"), "\n")...)
+}
+
+// helpPinnedLines is the always-visible bottom of the help: the image
+// renderer state (and the reason for any downgrade) plus the close hint.
+func (m Model) helpPinnedLines(w int) []string {
+	imageBlock := lipgloss.NewStyle().Foreground(muted).Width(max(20, w-12)).Render(m.helpImagesText())
+	out := []string{""}
+	out = append(out, strings.Split(imageBlock, "\n")...)
+	return append(out, "", lipgloss.NewStyle().Foreground(muted).Render("? or esc close"))
+}
+
+func (m Model) helpVisibleRows() int {
+	w := min(54, columnContentWidth(m.width, 1))
+	return max(4, m.height-4-len(m.helpPinnedLines(w))-2)
+}
+
+func (m Model) helpMaxScroll() int {
+	return max(0, len(m.helpKeyLines())-m.helpVisibleRows())
+}
+
+func (m Model) viewHelp() string {
+	w := columnContentWidth(m.width, 1)
+	if w > 54 {
+		w = 54
+	}
+	if m.height < 25 {
+		// The compact layout is pinned by the PTY geometry tests; keep it
+		// exactly as it renders, overflow and all.
+		body := lipgloss.NewStyle().Foreground(pink).Bold(true).Render("timeline keys") + m.helpKeysText() +
+			"\n\n" + lipgloss.NewStyle().Foreground(muted).Width(max(20, w-12)).Render(m.helpImagesText()) +
+			"\n\n" + lipgloss.NewStyle().Foreground(muted).Render("? or esc close")
+		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lavender).
+			Padding(1, 2).Width(w - 6).Render(body)
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+	}
+	// Full help: the keys scroll inside the frame when the terminal is
+	// shorter than the list; the image-mode footer stays pinned.
+	keys := m.helpKeyLines()
+	visible := m.helpVisibleRows()
+	pinned := m.helpPinnedLines(w)
+	scrolled := len(keys) > visible
+	if scrolled {
+		start := max(0, min(m.helpScroll, len(keys)-visible))
+		end := min(len(keys), start+visible)
+		keys = keys[start:end]
+		pinned = append(pinned, lipgloss.NewStyle().Foreground(muted).
+			Render(fmt.Sprintf("%d-%d/%d · j/k scroll", start+1, end, len(m.helpKeyLines()))))
+	}
+	body := strings.Join(append(keys, pinned...), "\n")
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lavender).
 		Padding(1, 2).Width(w - 6).Render(body)
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)

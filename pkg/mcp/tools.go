@@ -19,6 +19,7 @@ const (
 	ToolSearchPosts   = "search_x_posts"
 	ToolGetBookmarks  = "get_x_bookmarks"
 	ToolGetPost       = "get_x_post"
+	ToolGetUser       = "get_x_user"
 	ToolSessionHealth = "get_x_session_health"
 )
 
@@ -63,7 +64,50 @@ type GetPostInput struct {
 	PostID         string `json:"post_id" jsonschema:"The post to read: a numeric X post id or a full x.com/twitter.com status URL (https://x.com/<handle>/status/<id>)."`
 	AccountID      string `json:"account_id,omitempty" jsonschema:"Saved account to read as: a numeric X user id or @handle. Must be one the server allows. Optional only when the server allows exactly one account."`
 	Pages          int    `json:"pages,omitempty" jsonschema:"Continuation pages of replies to fetch, 1-5. Default 1."`
+	Cursor         string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous get_x_post result for the same post and account, to continue reading further replies."`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Upper bound for the whole call, 1-60 seconds. Default is the server's configured timeout (30s)."`
+}
+
+type GetUserInput struct {
+	Handle         string `json:"handle" jsonschema:"The X profile to read: @handle, handle, or a full x.com/twitter.com profile URL."`
+	AccountID      string `json:"account_id,omitempty" jsonschema:"Saved account to read as: a numeric X user id or @handle. Must be one the server allows. Optional only when the server allows exactly one account."`
+	Limit          int    `json:"limit,omitempty" jsonschema:"Maximum posts to return, 1-100. Default 20."`
+	Pages          int    `json:"pages,omitempty" jsonschema:"Upstream pages one call may fetch, 1-5. Default 2."`
+	Cursor         string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous get_x_user result for the same profile and account."`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"Upper bound for the whole call, 1-60 seconds. Default is the server's configured timeout (30s)."`
+}
+
+// UserProfile is the public profile summary a UserResult carries.
+type UserProfile struct {
+	ID        string `json:"id"`
+	Handle    string `json:"handle"`
+	Name      string `json:"name"`
+	Bio       string `json:"bio,omitempty"`
+	Location  string `json:"location,omitempty"`
+	Website   string `json:"website,omitempty"`
+	Followers int    `json:"followers"`
+	Following int    `json:"following"`
+	Tweets    int    `json:"tweets"`
+	Verified  bool   `json:"verified,omitempty"`
+	Protected bool   `json:"protected,omitempty"`
+}
+
+// UserResult is the output of get_x_user: the profile plus its recent posts.
+type UserResult struct {
+	Status        string       `json:"status"`
+	Tool          string       `json:"tool"`
+	Source        string       `json:"source"`
+	Freshness     string       `json:"freshness"`
+	AccountID     string       `json:"account_id"`
+	AccountHandle string       `json:"account_handle,omitempty"`
+	FetchedAt     string       `json:"fetched_at"`
+	User          *UserProfile `json:"user"`
+	Count         int          `json:"count"`
+	HasMore       bool         `json:"has_more"`
+	NextCursor    *string      `json:"next_cursor"`
+	Note          string       `json:"note,omitempty"`
+	Posts         []Post       `json:"posts"`
+	Error         *Failure     `json:"error,omitempty"`
 }
 
 // ThreadReply is one reply in a get_x_post conversation, with its depth
@@ -499,6 +543,10 @@ func (s *Server) runGetPost(ctx context.Context, in GetPostInput) ThreadResult {
 	}
 	result.AccountID = acct.UserID
 	result.AccountHandle = acct.Handle
+	startCursor, f := decodeCursor(in.Cursor, ToolGetPost, acct.UserID, postID)
+	if f != nil {
+		return fail(f)
+	}
 
 	release, f := s.acquire(ctx)
 	if f != nil {
@@ -516,14 +564,16 @@ func (s *Server) runGetPost(ctx context.Context, in GetPostInput) ThreadResult {
 	// Walk continuation pages, deduplicating repeats the way the CLI's
 	// 'xeet read --pages' does.
 	var focal *Post
+	partial := false
 	seen := map[string]bool{}
-	cursor := ""
+	cursor := startCursor
 	for page := 0; page < pages; page++ {
 		conversation, err := session.FetchTweetDetail(ctx, postID, cursor, 40)
 		if err != nil {
 			if page == 0 {
 				return fail(classify(err))
 			}
+			partial = true
 			result.Note = joinNotes(result.Note, fmt.Sprintf("page %d failed: %s", page+1, classify(err).Message))
 			break
 		}
@@ -552,13 +602,16 @@ func (s *Server) runGetPost(ctx context.Context, in GetPostInput) ThreadResult {
 	}
 	if cursor != "" {
 		result.HasMore = true
-		result.Note = joinNotes(result.Note, "X has more replies for this post; call again with a higher pages value to read further")
+		if encoded := encodeCursor(ToolGetPost, acct.UserID, postID, cursor); encoded != "" {
+			result.NextCursor = &encoded
+		}
+		result.Note = joinNotes(result.Note, "X has more replies for this post; pass next_cursor as cursor to continue")
 	}
 	result.Post = focal
 	switch {
-	case focal == nil:
+	case focal == nil && len(result.Replies) == 0:
 		result.Status = StatusEmpty
-	case result.Note != "":
+	case partial:
 		result.Status = StatusPartial
 	default:
 		result.Status = StatusOK
@@ -571,6 +624,107 @@ func (s *Server) handleGetPost(ctx context.Context, _ *sdk.CallToolRequest, in G
 	result := s.runGetPost(ctx, in)
 	attrs := []any{"tool", result.Tool, "status", result.Status, "account", result.AccountID,
 		"post_id", result.PostID, "replies", len(result.Replies), "duration_ms", s.now().Sub(started).Milliseconds()}
+	if result.Error != nil {
+		attrs = append(attrs, "code", result.Error.Code)
+	}
+	s.logger.Info("tool call", attrs...)
+	return toolResult(result.Status, result), result, nil
+}
+
+func (s *Server) runGetUser(ctx context.Context, in GetUserInput) UserResult {
+	result := UserResult{
+		Tool:      ToolGetUser,
+		Source:    "x.com profile + UserOriginalsTimeline (live)",
+		Freshness: "live",
+		FetchedAt: s.now().UTC().Format(time.RFC3339),
+		Posts:     []Post{},
+	}
+	fail := func(f *Failure) UserResult {
+		result.Status = StatusError
+		result.Error = f
+		return result
+	}
+	handle, err := api.ParseHandleTarget(in.Handle)
+	if err != nil {
+		return fail(failf(CodeInvalidArgument, err.Error()))
+	}
+	limit, f := validateLimit(in.Limit)
+	if f != nil {
+		return fail(f)
+	}
+	pages := in.Pages
+	if pages == 0 {
+		pages = 2
+	}
+	if pages < 1 || pages > 5 {
+		return fail(failf(CodeInvalidArgument, "pages must be between 1 and 5"))
+	}
+	timeout, f := s.callTimeout(in.TimeoutSeconds, s.timeout)
+	if f != nil {
+		return fail(f)
+	}
+	acct, f := s.resolveAccount(in.AccountID)
+	if f != nil {
+		return fail(f)
+	}
+	result.AccountID = acct.UserID
+	result.AccountHandle = acct.Handle
+	upstream, f := decodeCursor(in.Cursor, ToolGetUser, acct.UserID, handle)
+	if f != nil {
+		return fail(f)
+	}
+
+	release, f := s.acquire(ctx)
+	if f != nil {
+		return fail(f)
+	}
+	defer release()
+	session, _, f := s.openSession(acct)
+	if f != nil {
+		return fail(f)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	profile, err := session.FetchUserByScreenName(ctx, handle)
+	if err != nil {
+		return fail(classify(err))
+	}
+	result.User = &UserProfile{
+		ID: profile.ID, Handle: profile.Handle, Name: profile.Name, Bio: profile.Bio,
+		Location: profile.Location, Website: profile.Website, Followers: profile.Followers,
+		Following: profile.Following, Tweets: profile.Tweets, Verified: profile.Verified, Protected: profile.Protected,
+	}
+	fetch := func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
+		return session.FetchUserPosts(ctx, profile, cursor, count)
+	}
+	posts, next, _, note, failure := s.fetchPosts(ctx, fetch, upstream, limit)
+	if posts == nil {
+		posts = []Post{}
+	}
+	result.Posts = posts
+	result.Count = len(posts)
+	result.Note = note
+	if cursor := encodeCursor(ToolGetUser, acct.UserID, handle, next); cursor != "" {
+		result.NextCursor = &cursor
+		result.HasMore = true
+	}
+	switch {
+	case failure != nil:
+		return fail(failure)
+	case len(posts) == 0:
+		result.Status = StatusEmpty
+	default:
+		result.Status = StatusOK
+	}
+	return result
+}
+
+func (s *Server) handleGetUser(ctx context.Context, _ *sdk.CallToolRequest, in GetUserInput) (*sdk.CallToolResult, UserResult, error) {
+	started := s.now()
+	result := s.runGetUser(ctx, in)
+	attrs := []any{"tool", result.Tool, "status", result.Status, "account", result.AccountID,
+		"posts", result.Count, "duration_ms", s.now().Sub(started).Milliseconds()}
 	if result.Error != nil {
 		attrs = append(attrs, "code", result.Error.Code)
 	}

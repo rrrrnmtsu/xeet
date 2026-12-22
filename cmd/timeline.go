@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/melqtx/xeet/internal/timeline"
 	"github.com/melqtx/xeet/internal/tui"
@@ -14,12 +15,13 @@ import (
 )
 
 var (
-	timelineImageMode string
-	timelineFollowing bool
-	timelineBookmarks bool
-	timelineListID    string
-	timelineColumns   string
-	timelineTheme     string
+	timelineImageMode     string
+	timelineFollowing     bool
+	timelineBookmarks     bool
+	timelineListID        string
+	timelineColumns       string
+	timelineTheme         string
+	timelineWatchInterval time.Duration
 )
 
 var timelineCmd = &cobra.Command{
@@ -36,6 +38,12 @@ var timelineCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := applyConfiguredTheme(timelineTheme); err != nil {
 			return err
+		}
+		if cmd.Flags().Changed("watch-interval") {
+			if timelineWatchInterval <= 0 {
+				return fmt.Errorf("invalid --watch-interval %s (must be positive)", timelineWatchInterval)
+			}
+			timeline.ThreadWatchInterval = timelineWatchInterval
 		}
 		feed := timeline.FeedForYou
 		if timelineFollowing {
@@ -65,6 +73,7 @@ func init() {
 	timelineCmd.Flags().StringVar(&timelineListID, "list", "", "start on the given list id")
 	timelineCmd.Flags().StringVar(&timelineColumns, "columns", "1", "column count (1-4) or feeds, optionally prefixed with @handle:")
 	timelineCmd.Flags().StringVar(&timelineTheme, "theme", "", "color theme for this run (see 'xeet theme')")
+	timelineCmd.Flags().DurationVar(&timelineWatchInterval, "watch-interval", 30*time.Second, "how often an open thread polls for new replies")
 	timelineCmd.MarkFlagsMutuallyExclusive("following", "bookmarks", "list")
 	rootCmd.AddCommand(timelineCmd)
 }

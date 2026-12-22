@@ -85,6 +85,9 @@ type page struct {
 type fakeSession struct {
 	threads   map[string]*api.ConversationPage
 	threadErr error
+	users     map[string]*api.User
+	userPosts map[string]page // keyed by "handle:cursor"
+	userErr   error
 	search    map[string]page // keyed by incoming cursor
 	bookmarks map[string]page
 	viewer    *api.Account
@@ -161,6 +164,41 @@ func (f *fakeSession) FetchTweetDetail(ctx context.Context, tweetID, cursor stri
 		return nil, fmt.Errorf("fixture has no thread for %s cursor %q", tweetID, cursor)
 	}
 	return page, nil
+}
+
+func (f *fakeSession) FetchUserByScreenName(ctx context.Context, handle string) (*api.User, error) {
+	f.record("user:" + handle)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.userErr != nil {
+		return nil, f.userErr
+	}
+	user, ok := f.users[strings.ToLower(strings.TrimPrefix(handle, "@"))]
+	if !ok {
+		return nil, fmt.Errorf("user %q not found", handle)
+	}
+	return user, nil
+}
+
+func (f *fakeSession) FetchUserPosts(ctx context.Context, user *api.User, cursor string, count int) (*api.TimelinePage, error) {
+	f.record("userposts:" + user.Handle + ":" + cursor)
+	if f.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pageData, ok := f.userPosts[user.Handle+":"+cursor]
+	if !ok {
+		pageData, ok = f.userPosts[user.Handle+":"]
+	}
+	if !ok {
+		return &api.TimelinePage{}, nil
+	}
+	if pageData.err != nil {
+		return nil, pageData.err
+	}
+	return &api.TimelinePage{Posts: pageData.posts, Cursor: pageData.cursor}, nil
 }
 
 func (f *fakeSession) FetchViewer(ctx context.Context) (*api.Account, error) {
