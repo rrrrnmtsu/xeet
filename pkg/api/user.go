@@ -278,9 +278,11 @@ func (c *WebClient) FetchUserPosts(ctx context.Context, user *User, cursor strin
 		return nil, fmt.Errorf("user is required")
 	}
 	classicQID := c.operationQueryID("UserTweets", "", "XEET_USERTWEETS_QID")
-	if classicQID == "" {
+	if classicQID == "" && !c.classicUserTweetsUnavailable {
 		if fresh, err := c.discoverOperation(ctx, "UserTweets"); err == nil {
 			classicQID = fresh
+		} else {
+			c.classicUserTweetsUnavailable = true
 		}
 	}
 	if classicQID != "" {

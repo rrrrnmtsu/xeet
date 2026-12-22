@@ -179,3 +179,13 @@ func (s *stubSearchClient) FetchSearchLatest(_ context.Context, _, cursor string
 	s.pages = s.pages[1:]
 	return page, nil
 }
+
+func TestPrintPostTextShowsQuoted(t *testing.T) {
+	post := api.TimelinePost{ID: "2", Handle: "alice", AuthorName: "Alice", Text: "look at this",
+		Quoted: &api.QuotedPost{ID: "1", Handle: "bob", AuthorName: "Bob", Text: "quoted\n text"}}
+	var out bytes.Buffer
+	printPostText(&out, post, 0, "")
+	if !strings.Contains(out.String(), "↪ quoting @bob: quoted text") {
+		t.Fatalf("quoted context missing:\n%s", out.String())
+	}
+}

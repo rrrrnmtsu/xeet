@@ -66,6 +66,8 @@ type ColumnSpec struct {
 	AccountID string
 	Query     string
 	ListID    string
+	// Latest picks X's chronological search ranking instead of Top.
+	Latest bool
 }
 
 type mode int
@@ -733,6 +735,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.toggleSelectedLike()
 	case "y":
 		return m, m.copySelectedLink()
+	case "C":
+		return m, m.copySelectedText()
 	case "X":
 		return m, m.beginColumnManager()
 	case "M":

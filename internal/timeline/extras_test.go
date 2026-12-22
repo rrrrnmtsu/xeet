@@ -109,3 +109,45 @@ func TestSelectedPostFetchesLargeDirectly(t *testing.T) {
 		t.Fatalf("selected post should request large directly: %+v", state)
 	}
 }
+
+func TestSearchLatestPersistsInCanonicalSpecs(t *testing.T) {
+	var saved [][]string
+	original := saveColumnsLayout
+	saveColumnsLayout = func(specs []string) error {
+		saved = append(saved, specs)
+		return nil
+	}
+	t.Cleanup(func() { saveColumnsLayout = original })
+	m := columnManager(t,
+		ColumnSpec{Kind: FeedForYou},
+		ColumnSpec{Kind: FeedSearch, Query: "golang", Latest: true},
+		ColumnSpec{Kind: FeedSearch, Query: "zig"})
+	m = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if len(saved) != 1 {
+		t.Fatalf("saved = %v", saved)
+	}
+	want := []string{"foryou", "search-latest:golang", "search:zig"}
+	for i, w := range want {
+		if saved[0][i] != w {
+			t.Fatalf("saved[%d]=%q, want %q", i, saved[0][i], w)
+		}
+	}
+	// The spec round-trips into columns: configureColumns restores Latest.
+	m2 := New()
+	m2.configureColumns([]ColumnSpec{{Kind: FeedSearch, Query: "golang", Latest: true}})
+	if !m2.columns[0].searchLatest {
+		t.Fatal("configureColumns dropped the Latest flag")
+	}
+}
+
+func TestCopyPostTextKeyReportsWhenClipboardUnavailable(t *testing.T) {
+	m := New()
+	m.width, m.height = 100, 30
+	m.resize()
+	m = loadFeed(t, m, 3)
+	m.clipboardOK = false
+	m = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'C'}})
+	if m.toastKind != toastError || !strings.Contains(m.toast, "clipboard") {
+		t.Fatalf("C key did not reach copySelectedText: kind=%v toast=%q", m.toastKind, m.toast)
+	}
+}

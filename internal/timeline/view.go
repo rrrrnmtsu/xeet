@@ -591,6 +591,26 @@ func (m Model) renderPostForColumn(c *column, post api.TimelinePost, selected, n
 		}
 	}
 
+	if post.Quoted != nil {
+		quotedText := strings.Join(strings.Fields(post.Quoted.Text), " ")
+		quoted := fmt.Sprintf("↪ @%s: %s", post.Quoted.Handle, quotedText)
+		wrappedQuoted := lipgloss.NewStyle().Width(max(12, width-pad)).Render(quoted)
+		quotedLines := strings.Split(wrappedQuoted, "\n")
+		if len(quotedLines) > 2 {
+			quotedLines = quotedLines[:2]
+			quotedLines[1] = ansi.Truncate(quotedLines[1], max(2, width-pad-2), "…")
+		}
+		quotedStyle := lipgloss.NewStyle().Foreground(muted)
+		var quotedBlock strings.Builder
+		for i, line := range quotedLines {
+			if i > 0 {
+				quotedBlock.WriteByte('\n')
+			}
+			quotedBlock.WriteString(quotedStyle.Render(line))
+		}
+		parts = append(parts, indent+quotedBlock.String())
+	}
+
 	preview, hasPreview := m.previews[post.ID]
 	imageShown := false
 	if len(post.Media) > 0 && nearSelection && hasPreview {
@@ -988,9 +1008,9 @@ func (m Model) viewAltText() string {
 }
 
 func (m Model) helpKeysText() string {
-	keys := "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  enter        open replies\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply\n  l            like / unlike\n  R            refresh\n  P            new post\nfeed\n  f / b        for you ↔ following / bookmarks\n  /            search\n  L            lists\n  @            next account\n  X            columns layout\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
+	keys := "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  enter        open replies\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  C            copy post text\n  right-click  context menu\nactions\n  r            reply\n  l            like / unlike\n  R            refresh\n  P            new post\nfeed\n  f / b        for you ↔ following / bookmarks\n  /            search\n  L            lists\n  @            next account\n  X            columns layout\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	if m.mode == modeThread {
-		keys = "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  esc          back to timeline\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  right-click  context menu\nactions\n  r            reply to selected\n  l            like / unlike\n  R            refresh replies\n  p            open parent thread\nfeed\n  /            search\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
+		keys = "\n\nmove\n  ↑/k ↓/j      previous / next\n  ctrl+d/u     jump five\n  g / G        top / bottom\n  esc          back to timeline\nread\n  e / space    read full post\n  i            zoom image\n  A            image alt text\n  o            open in browser\n  y            copy link\n  C            copy post text\n  right-click  context menu\nactions\n  r            reply to selected\n  l            like / unlike\n  R            refresh replies\n  p            open parent thread\nfeed\n  /            search\nsettings\n  M            mouse on / off\n  N            image mode native / ansi\n  ctrl+l       redraw screen\n  q            quit"
 	}
 	if m.height < 25 {
 		keys = "\n\nj/k move · g/G ends · f feed\nl like · r reply · y copy\nenter replies · e read · i zoom · A alt text\nR refresh · o browser\nP new · / search · @ account\nL lists · b saved · q quit"

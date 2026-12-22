@@ -96,6 +96,10 @@ type WebClient struct {
 	discover            func(context.Context, string, string, string) (string, error)
 	ssrMu               sync.Mutex
 	ssrRecords          map[string]ssrRecord
+	// classicUserTweetsUnavailable remembers that bundle discovery for
+	// UserTweets already failed for this session, so repeated page fetches
+	// do not retry the dead scan.
+	classicUserTweetsUnavailable bool
 }
 
 // httpResult is one completed HTTP exchange: everything callers need to

@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/melqtx/xeet/pkg/config"
@@ -97,5 +99,29 @@ func TestFetchAncestorsStopsOnCycles(t *testing.T) {
 	ancestors := client.FetchAncestors(context.Background(), TimelinePost{ID: "f", InReplyToID: "a"}, 5)
 	if len(ancestors) != 2 {
 		t.Fatalf("cycle was not stopped: %+v", ancestors)
+	}
+}
+
+func TestFetchUserPostsCachesClassicDiscoveryFailure(t *testing.T) {
+	discoverCalls := 0
+	client := NewWebClient(&config.Config{AuthToken: "auth", CT0: "csrf"})
+	client.discover = func(context.Context, string, string, string) (string, error) {
+		discoverCalls++
+		return "", errors.New("scanned 0 bundles")
+	}
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if !strings.Contains(req.URL.Path, "/i/api/graphql/") {
+			return response(http.StatusOK, ssrFixtureHTML), nil
+		}
+		return response(http.StatusOK, webTimelineFixture), nil
+	})}
+	user := &User{ID: "42", Handle: "alice"}
+	for i := 0; i < 3; i++ {
+		if _, err := client.FetchUserPosts(context.Background(), user, "", 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if discoverCalls != 1 {
+		t.Fatalf("classic discovery retried %d times; want 1 (failure cached)", discoverCalls)
 	}
 }

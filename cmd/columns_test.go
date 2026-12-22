@@ -55,6 +55,13 @@ func TestColumnsFlagAcceptsCountsAndFeedSpecs(t *testing.T) {
 			},
 			ownsFeeds: true,
 		},
+		{
+			name: "latest search ranking survives parsing", value: "search-latest:golang",
+			want: []timeline.ColumnSpec{
+				{Kind: timeline.FeedSearch, Query: "golang", Latest: true},
+			},
+			ownsFeeds: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

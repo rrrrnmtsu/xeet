@@ -85,6 +85,7 @@ func (m *Model) configureColumns(specs []ColumnSpec) {
 		c.feed = spec.Kind
 		c.accountID = spec.AccountID
 		c.searchQuery = spec.Query
+		c.searchLatest = spec.Latest
 		c.listID = spec.ListID
 		if spec.Kind == FeedList {
 			// A spec carries only the id, so the header shows that until the

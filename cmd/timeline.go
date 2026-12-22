@@ -256,8 +256,17 @@ func parseColumnSpecList(value string, accounts []config.AccountInfo) ([]timelin
 			spec.Kind = timeline.FeedSearch
 			spec.Query = query
 			item = "search:" + query
+		case strings.HasPrefix(item, "search-latest:"):
+			query := strings.TrimSpace(strings.TrimPrefix(item, "search-latest:"))
+			if query == "" {
+				return nil, nil, fmt.Errorf("search specs need a query")
+			}
+			spec.Kind = timeline.FeedSearch
+			spec.Query = query
+			spec.Latest = true
+			item = "search-latest:" + query
 		default:
-			return nil, nil, fmt.Errorf("use foryou, following, bookmarks, list:<id>, or search:<query>")
+			return nil, nil, fmt.Errorf("use foryou, following, bookmarks, list:<id>, search:<query>, or search-latest:<query>")
 		}
 		specs = append(specs, spec)
 		canonical = append(canonical, prefix+item)

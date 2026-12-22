@@ -298,6 +298,9 @@ func (m Model) canonicalColumnSpecs() ([]string, error) {
 				return nil, fmt.Errorf("search queries can't contain commas")
 			}
 			item = "search:" + c.searchQuery
+			if c.searchLatest {
+				item = "search-latest:" + c.searchQuery
+			}
 		case FeedList:
 			if c.listID == "" {
 				return nil, fmt.Errorf("column %d is still waiting for a list", i+1)
