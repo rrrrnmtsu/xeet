@@ -185,6 +185,10 @@ func (m Model) updateThread(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.showToast(msg.err.Error())
 		}
 		return m, m.showToast(msg.message)
+	case tea.MouseMsg:
+		// The thread view renders the same post blocks, so it gets the same
+		// pointer interactions as the feed.
+		return m.handleMouse(tea.MouseEvent(msg))
 	}
 
 	key, ok := msg.(tea.KeyMsg)

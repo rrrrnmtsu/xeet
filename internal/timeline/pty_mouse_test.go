@@ -118,6 +118,74 @@ func TestTimelinePTYSgrMouseClickSelects(t *testing.T) {
 	}
 }
 
+func TestTimelinePTYSgrRightClickOpensContextMenu(t *testing.T) {
+	if testing.Short() {
+		t.Skip("pty")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTimelinePTYSgMouseHelper$")
+	cmd.Env = append(os.Environ(), "XEET_PTY_MOUSE_HELPER=1", "TERM=xterm-256color", "NO_COLOR=1")
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+
+	var captured synchronizedBuffer
+	var mu sync.Mutex
+	go func() {
+		p := make([]byte, 65536)
+		for {
+			n, err := terminal.Read(p)
+			mu.Lock()
+			captured.Write(p[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	writeKey := func(key string) {
+		t.Helper()
+		if _, err := terminal.WriteString(key); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	writeKey("\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[1;1R")
+
+	// Button 2 = right: open the context menu on the first post, close it
+	// with esc, then quit.
+	writeKey("\x1b[<2;10;8M")
+	writeKey("\x1b[<2;10;8m")
+	time.Sleep(200 * time.Millisecond)
+	writeKey("q\n")
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PTY helper failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatalf("PTY helper did not exit; output:\n%s", capturedString(&mu, &captured))
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	output := captured.buf.String()
+	mu.Unlock()
+	for _, want := range []string{"open replies", "copy link", "read full post"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("context menu missing %q; output:\n%s", want, output)
+		}
+	}
+}
+
 func capturedString(mu *sync.Mutex, b *synchronizedBuffer) string {
 	mu.Lock()
 	defer mu.Unlock()

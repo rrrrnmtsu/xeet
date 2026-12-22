@@ -39,6 +39,9 @@ func (m *Model) handleMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 		if event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft {
 			return *m, m.clickMouse(event)
 		}
+		if event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonRight {
+			return *m, m.openContextMenu(event)
+		}
 	}
 	return *m, nil
 }
@@ -155,7 +158,7 @@ func (m *Model) clickMouse(event tea.MouseEvent) tea.Cmd {
 	}
 	c := m.cur()
 	line := c.viewport.YOffset + (event.Y - layout.top)
-	target := postAtLine(c.starts, c.ends, line)
+	target := postAtLine(c.starts, line)
 	if target < 0 {
 		return nil
 	}
