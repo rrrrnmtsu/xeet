@@ -53,3 +53,40 @@ func isAllDigits(value string) bool {
 	}
 	return true
 }
+
+// ParseHandleTarget accepts an @handle, a bare handle, or an x.com profile
+// URL, and returns the screen name.
+func ParseHandleTarget(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("handle is required")
+	}
+	if strings.Contains(raw, "://") || strings.Contains(raw, "x.com/") || strings.Contains(raw, "twitter.com/") {
+		if !strings.Contains(raw, "://") {
+			raw = "https://" + raw
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("parse %q: %w", raw, err)
+		}
+		host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+		if host != "x.com" && host != "twitter.com" && host != "mobile.x.com" && host != "mobile.twitter.com" {
+			return "", fmt.Errorf("%q is not an x.com or twitter.com profile URL", raw)
+		}
+		segments := strings.FieldsFunc(parsed.Path, func(r rune) bool { return r == '/' })
+		for _, segment := range segments {
+			if segment == "i" || segment == "home" || segment == "search" || segment == "intent" {
+				break
+			}
+			if segment != "" {
+				return strings.TrimPrefix(segment, "@"), nil
+			}
+		}
+		return "", fmt.Errorf("profile URL %q has no handle", raw)
+	}
+	handle := strings.TrimPrefix(raw, "@")
+	if handle == "" {
+		return "", fmt.Errorf("handle is required")
+	}
+	return handle, nil
+}

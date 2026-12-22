@@ -112,7 +112,7 @@ func TestColumnFetchUsesItsOwnAccountSession(t *testing.T) {
 
 	for index, accountID := range []string{"42", "84"} {
 		msg := fetchPageSeq(
-			context.Background(), FeedForYou, "", "", accountID, "", false, index, index,
+			context.Background(), FeedForYou, "", "", accountID, "", false, index, index, false,
 		)().(pageMsg)
 		if msg.err != nil {
 			t.Fatalf("account %s fetch: %v", accountID, msg.err)
@@ -272,7 +272,7 @@ func TestActiveAccountHandleAppearsOnlyWhenSeveralAccountsAreSaved(t *testing.T)
 func TestTimelineHelpKeepsAltTextOnAAndUsesAtForAccounts(t *testing.T) {
 	m := New()
 	m.width = 80
-	m.height = 30
+	m.height = 50
 	view := m.viewHelp()
 	for _, want := range []string{"@            next account", "A            image alt text"} {
 		if !strings.Contains(view, want) {

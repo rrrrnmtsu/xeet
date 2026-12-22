@@ -10,25 +10,26 @@ import (
 // behaves exactly as before; the struct exists so state cannot leak between
 // panes once there are several.
 type column struct {
-	id          int // stable identity for message routing; never reused
-	feed        FeedKind
-	accountID   string
-	searchQuery string
-	listID      string
-	listName    string
-	feedSeq     int
-	posts       []api.TimelinePost
-	cursor      string
-	selected    int
-	starts      []int
-	ends        []int
-	loading     bool
-	loadingMore bool
-	refreshing  bool
-	expanded    bool
-	err         error
-	viewport    viewport.Model
-	wezFrameKey string
+	id           int // stable identity for message routing; never reused
+	feed         FeedKind
+	accountID    string
+	searchQuery  string
+	searchLatest bool
+	listID       string
+	listName     string
+	feedSeq      int
+	posts        []api.TimelinePost
+	cursor       string
+	selected     int
+	starts       []int
+	ends         []int
+	loading      bool
+	loadingMore  bool
+	refreshing   bool
+	expanded     bool
+	err          error
+	viewport     viewport.Model
+	wezFrameKey  string
 
 	// thread cluster — the thread overlay is full-screen (decision #2) but its
 	// STATE belongs to the column that opened it, so returning from the overlay

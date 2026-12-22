@@ -17,6 +17,7 @@ var (
 	searchJSON    bool
 	searchLimit   int
 	searchPages   int
+	searchLatest  bool
 )
 
 var searchCmd = &cobra.Command{
@@ -32,6 +33,7 @@ collected, bounded by --pages, so "give me 50 posts" is one command rather
 than a cursor dance.`,
 	Example: `  xeet search "go bubbletea"
   xeet search "from:alice tui" --limit 40
+  xeet search "bubbletea" --latest      # chronological instead of Top ranking
   xeet search "bubbletea" --json
   xeet search "rust" --account @bob`,
 	Args: cobra.ExactArgs(1),
@@ -43,6 +45,7 @@ func init() {
 	searchCmd.Flags().BoolVar(&searchJSON, "json", false, "emit the results as JSON instead of text")
 	searchCmd.Flags().IntVar(&searchLimit, "limit", 20, "how many results to collect (1-100)")
 	searchCmd.Flags().IntVar(&searchPages, "pages", 2, "upstream pages one run may fetch (1-5)")
+	searchCmd.Flags().BoolVar(&searchLatest, "latest", false, "use X's Latest (chronological) ranking instead of Top")
 	rootCmd.AddCommand(searchCmd)
 }
 
@@ -75,7 +78,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 
 	ctx := cmd.Context()
 	client := api.NewWebClient(cfg)
-	page, err := searchUpTo(ctx, client, query, searchLimit, searchPages)
+	page, err := searchUpTo(ctx, client, query, searchLimit, searchPages, searchLatest)
 	if client.ApplyRefreshedQueryIDs(cfg) {
 		_ = configMgr.SaveQueryIDs(cfg)
 	}
@@ -105,17 +108,21 @@ func runSearch(cmd *cobra.Command, args []string) error {
 // the cursor walk with canned responses.
 type searchClient interface {
 	FetchSearchTimeline(ctx context.Context, query, cursor string, count int) (*api.TimelinePage, error)
+	FetchSearchLatest(ctx context.Context, query, cursor string, count int) (*api.TimelinePage, error)
 }
 
-// searchUpTo collects posts until the limit, following SearchTimeline's
-// cursor while the page budget lasts. X's Top ranking may return fewer posts
-// than asked even when more exist; the cursor note tells the caller so.
-func searchUpTo(ctx context.Context, client searchClient, query string, limit, pages int) (*api.TimelinePage, error) {
+// timelineFetcher fetches one page of a paged timeline.
+type timelineFetcher func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error)
+
+// collectPages walks a cursor until limit posts are collected or the page
+// budget runs out, deduplicating repeats. X may return fewer posts than asked
+// even when more exist; the returned Cursor lets the caller say so.
+func collectPages(ctx context.Context, fetch timelineFetcher, limit, pages int) (*api.TimelinePage, error) {
 	results := &api.TimelinePage{}
 	seen := map[string]bool{}
 	cursor := ""
 	for page := 0; page < pages && len(results.Posts) < limit; page++ {
-		result, err := client.FetchSearchTimeline(ctx, query, cursor, 40)
+		result, err := fetch(ctx, cursor, 40)
 		if err != nil {
 			return nil, err
 		}
@@ -136,4 +143,16 @@ func searchUpTo(ctx context.Context, client searchClient, query string, limit, p
 	}
 	results.Cursor = cursor
 	return results, nil
+}
+
+// searchUpTo collects posts until the limit, following SearchTimeline's
+// cursor while the page budget lasts.
+func searchUpTo(ctx context.Context, client searchClient, query string, limit, pages int, latest bool) (*api.TimelinePage, error) {
+	fetch := func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
+		if latest {
+			return client.FetchSearchLatest(ctx, query, cursor, count)
+		}
+		return client.FetchSearchTimeline(ctx, query, cursor, count)
+	}
+	return collectPages(ctx, fetch, limit, pages)
 }

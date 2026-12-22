@@ -277,6 +277,9 @@ func parseEntries(payload any) (posts []TimelinePost, bottomCursor string) {
 
 	parseCursor := func(item map[string]any) {
 		cursorType, _ := item["cursorType"].(string)
+		if cursorType == "" {
+			cursorType, _ = item["cursor_type"].(string) // x-web SSE shape
+		}
 		kind := strings.ToLower(cursorType)
 		if kind == "bottom" || strings.Contains(kind, "showmore") {
 			if value, _ := item["value"].(string); value != "" {
@@ -348,7 +351,14 @@ func parseTimelineItem(item map[string]any) (TimelinePost, bool) {
 	}
 	id, _ := result["rest_id"].(string)
 	legacy, _ := result["legacy"].(map[string]any)
+	// x-web tweet results moved the text into details.full_text and the
+	// counters into counts; older responses still carry legacy.
+	details, _ := result["details"].(map[string]any)
+	counts, _ := result["counts"].(map[string]any)
 	text, _ := legacy["full_text"].(string)
+	if text == "" {
+		text, _ = details["full_text"].(string)
+	}
 	if note, ok := result["note_tweet"].(map[string]any); ok {
 		if noteResults, ok := note["note_tweet_results"].(map[string]any); ok {
 			if noteResult, ok := noteResults["result"].(map[string]any); ok {
@@ -367,15 +377,30 @@ func parseTimelineItem(item map[string]any) (TimelinePost, bool) {
 	post.ReplyCount = intValue(legacy["reply_count"])
 	post.RepostCount = intValue(legacy["retweet_count"])
 	post.LikeCount = intValue(legacy["favorite_count"])
+	if _, ok := legacy["reply_count"]; !ok {
+		post.ReplyCount = intValue(counts["reply_count"])
+		post.RepostCount = intValue(counts["retweet_count"])
+		post.LikeCount = intValue(counts["favorite_count"])
+	}
 	_, hasReplies := legacy["reply_count"]
 	_, hasReposts := legacy["retweet_count"]
 	_, hasLikes := legacy["favorite_count"]
+	if len(counts) > 0 {
+		hasReplies = hasReplies || counts["reply_count"] != nil
+		hasReposts = hasReposts || counts["retweet_count"] != nil
+		hasLikes = hasLikes || counts["favorite_count"] != nil
+	}
 	post.EngagementKnown = hasReplies || hasReposts || hasLikes
 	post.Liked, _ = legacy["favorited"].(bool)
 	post.InReplyToID, _ = legacy["in_reply_to_status_id_str"].(string)
 	post.ConversationID, _ = legacy["conversation_id_str"].(string)
 	if created, _ := legacy["created_at"].(string); created != "" {
 		post.CreatedAt, _ = time.Parse("Mon Jan 02 15:04:05 -0700 2006", created)
+	}
+	if post.CreatedAt.IsZero() {
+		if createdMs := intValue(details["created_at_ms"]); createdMs > 0 {
+			post.CreatedAt = time.UnixMilli(int64(createdMs)).UTC()
+		}
 	}
 	if entities, ok := legacy["extended_entities"].(map[string]any); ok {
 		if media, ok := entities["media"].([]any); ok {
@@ -400,11 +425,43 @@ func parseTimelineItem(item map[string]any) (TimelinePost, bool) {
 			post.MediaCount = len(post.Media)
 		}
 	}
-	if views, ok := result["views"].(map[string]any); ok {
-		post.ViewCount, _ = views["count"].(string)
+	if len(post.Media) == 0 {
+		if mediaList, ok := result["media_entities2"].([]any); ok {
+			for _, raw := range mediaList {
+				item, _ := raw.(map[string]any)
+				url, _ := item["media_url_https"].(string)
+				if url == "" {
+					continue
+				}
+				entry := TimelineMedia{URL: url}
+				entry.Type, _ = item["type"].(string)
+				entry.AltText, _ = item["ext_alt_text"].(string)
+				if original, ok := item["original_info"].(map[string]any); ok {
+					entry.Width = intValue(original["width"])
+					entry.Height = intValue(original["height"])
+				}
+				post.Media = append(post.Media, entry)
+			}
+			post.MediaCount = len(post.Media)
+		}
 	}
 	if views, ok := result["views"].(map[string]any); ok {
 		post.ViewCount, _ = views["count"].(string)
+	}
+	// x-web carries link entities at the tweet root instead of legacy.entities.
+	if len(post.Links) == 0 {
+		if urlEntities, ok := result["url_entities"].([]any); ok {
+			for _, raw := range urlEntities {
+				item, _ := raw.(map[string]any)
+				short, _ := item["url"].(string)
+				expanded, _ := item["expanded_url"].(string)
+				if short == "" || expanded == "" {
+					continue
+				}
+				display, _ := item["display_url"].(string)
+				post.Links = append(post.Links, TimelineLink{Short: short, Expanded: expanded, Display: display})
+			}
+		}
 	}
 	if entities, ok := legacy["entities"].(map[string]any); ok {
 		if urls, ok := entities["urls"].([]any); ok {

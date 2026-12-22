@@ -220,7 +220,7 @@ func (s *Server) Run(ctx context.Context) error {
 // ToolNames is the complete set of tools a server registers, in order.
 // Passing allowWrite mirrors what New would register for that setting.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolSearchPosts, ToolGetBookmarks, ToolGetPost, ToolSessionHealth}
+	names := []string{ToolSearchPosts, ToolGetBookmarks, ToolGetPost, ToolGetUser, ToolSessionHealth}
 	if allowWrite {
 		names = append(names, ToolPostPost, ToolSetLike)
 	}
@@ -232,13 +232,13 @@ func ToolNames(allowWrite bool) []string {
 // one to believe.
 func titleFor(allowWrite bool) string {
 	if allowWrite {
-		return "xeet (X search, bookmarks, threads, posting and likes)"
+		return "xeet (X search, bookmarks, threads, profiles, posting and likes)"
 	}
-	return "xeet (X search, bookmarks and thread reading, read-only)"
+	return "xeet (X search, bookmarks, threads and profiles, read-only)"
 }
 
 func instructionsFor(allowWrite bool) string {
-	base := "Access to X (Twitter) through a saved browser session: search posts, list the account's bookmarks, read a post and its replies, and check that the session still works. "
+	base := "Access to X (Twitter) through a saved browser session: search posts, list the account's bookmarks, read a post and its replies, read a profile and its recent posts, and check that the session still works. "
 	if allowWrite {
 		base += "This server can also post (including replies) and like or unlike a post, as the allowed account. " +
 			"It cannot repost, quote, bookmark, follow, or send messages, and it never posts media. " +
@@ -286,6 +286,13 @@ func (s *Server) register() {
 			"Use this when a user shares an X link; fetched live at call time.",
 		Annotations: readOnly(),
 	}, s.handleGetPost)
+	sdk.AddTool(s.mcp, &sdk.Tool{
+		Name:  ToolGetUser,
+		Title: "Read an X profile and its recent posts",
+		Description: "Resolve an X (Twitter) profile by @handle or profile URL and return its profile summary (name, bio, followers/following/post counts) " +
+			"plus its recent original posts (id, URL, text, author, created_at, reaction counts). Fetched live at call time; use next_cursor to page.",
+		Annotations: readOnly(),
+	}, s.handleGetUser)
 	sdk.AddTool(s.mcp, &sdk.Tool{
 		Name:  ToolSessionHealth,
 		Title: "Check X session health",

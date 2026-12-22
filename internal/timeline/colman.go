@@ -29,6 +29,7 @@ func (m *Model) beginColumnManager() tea.Cmd {
 	m.colmanEditingSearch = false
 	m.colmanDragging = false
 	m.colmanAccount = ""
+	m.colmanUndo = nil
 	m.mode = modeColumns
 	return m.imageRepaint()
 }
@@ -88,6 +89,8 @@ func (m Model) updateColumnManager(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.beginEditSearch()
 		case "d":
 			return m, m.removeColumnIfAllowed()
+		case "u":
+			return m, m.undoColumnRemoval()
 		case "s":
 			return m, m.persistColumns()
 		}
@@ -195,7 +198,7 @@ func (m *Model) appendColumn(spec ColumnSpec) tea.Cmd {
 	m.enforceMultiColumnImageMode()
 	m.resize()
 	return m.imageRepaint(tea.Batch(m.spinner.Tick, fetchPageSeq(
-		m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id,
+		m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id, c.searchLatest,
 	)))
 }
 
@@ -203,11 +206,32 @@ func (m *Model) removeColumn() tea.Cmd {
 	if len(m.columns) <= 1 {
 		return m.showError("at least one column")
 	}
+	// Remember the removal so 'u' can put the column back where it was.
+	removed := m.columns[m.colSel]
+	m.colmanUndo = &colmanUndo{column: removed, index: m.colSel}
 	m.columns = append(m.columns[:m.colSel], m.columns[m.colSel+1:]...)
 	m.colSel = min(m.colSel, len(m.columns)-1)
 	m.enforceMultiColumnImageMode()
 	m.resize()
 	return m.imageRepaint()
+}
+
+// undoColumnRemoval restores the last deleted column at its old position.
+func (m *Model) undoColumnRemoval() tea.Cmd {
+	if m.colmanUndo == nil {
+		return m.showInfo("nothing to undo")
+	}
+	undo := m.colmanUndo
+	m.colmanUndo = nil
+	if len(m.columns) >= 4 {
+		return m.showError("up to 4 columns")
+	}
+	index := max(0, min(len(m.columns), undo.index))
+	m.columns = append(m.columns[:index], append([]column{undo.column}, m.columns[index:]...)...)
+	m.colSel = index
+	m.enforceMultiColumnImageMode()
+	m.resize()
+	return m.showSuccess("column restored")
 }
 
 func (m *Model) moveColumn(delta int) {
@@ -458,7 +482,7 @@ func (m Model) buildColumnManagerBox() string {
 		if footer != "" {
 			footer = m.renderToast()
 		} else {
-			footer = "↑↓ select · ←/→ or drag move · a add · e edit · d delete"
+			footer = "↑↓ select · ←/→ or drag move · a add · e edit · d delete · u undo"
 			if w >= 48 {
 				footer += " · s save"
 			}

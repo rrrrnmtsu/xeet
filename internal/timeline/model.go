@@ -88,6 +88,7 @@ type Model struct {
 	imageMode     imageMode
 	imageNote     string
 	help          bool
+	helpScroll    int
 	altText       bool
 	altTextScroll int
 	zoom          bool
@@ -125,6 +126,7 @@ type Model struct {
 	colmanAccount       string
 	colmanEditingSearch bool
 	colmanDragging      bool
+	colmanUndo          *colmanUndo
 	listPickerAccount   string
 	listPickerOverride  bool
 	listAccountID       string
@@ -190,6 +192,13 @@ type clockTickMsg time.Time
 
 func clockTick() tea.Cmd {
 	return tea.Tick(30*time.Second, func(t time.Time) tea.Msg { return clockTickMsg(t) })
+}
+
+// colmanUndo remembers one deleted column and its index for 'u' in the
+// column manager.
+type colmanUndo struct {
+	column column
+	index  int
 }
 
 type toastKind int
@@ -307,7 +316,7 @@ func (m Model) Init() tea.Cmd {
 	for i := range m.columns {
 		c := &m.columns[i]
 		cmds = append(cmds, fetchPageSeq(
-			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id,
+			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id, c.searchLatest,
 		))
 	}
 	// List names are account-scoped, so one global enumeration could label a
@@ -385,7 +394,7 @@ func loadRequestConfig(mgr requestConfigManager, accountID string) (*config.Conf
 	return mgr.LoadAccount(accountID)
 }
 
-func fetchPageSeq(parent context.Context, feed FeedKind, query, listID, accountID, cursor string, more bool, seq, colID int) tea.Cmd {
+func fetchPageSeq(parent context.Context, feed FeedKind, query, listID, accountID, cursor string, more bool, seq, colID int, searchLatest bool) tea.Cmd {
 	return func() tea.Msg {
 		mgr, err := openRequestConfigManager()
 		if err != nil {
@@ -406,8 +415,14 @@ func fetchPageSeq(parent context.Context, feed FeedKind, query, listID, accountI
 			fetch = client.FetchBookmarks
 		case FeedSearch:
 			q := query
-			fetch = func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
-				return client.FetchSearchTimeline(ctx, q, cursor, count)
+			if searchLatest {
+				fetch = func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
+					return client.FetchSearchLatest(ctx, q, cursor, count)
+				}
+			} else {
+				fetch = func(ctx context.Context, cursor string, count int) (*api.TimelinePage, error) {
+					return client.FetchSearchTimeline(ctx, q, cursor, count)
+				}
 			}
 		case FeedList:
 			id := listID
@@ -517,6 +532,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			case "?", "esc", "enter":
 				m.help = false
+				m.helpScroll = 0
+				return m, m.imageRepaint()
+			case "j", "down":
+				m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll+1))
+				return m, m.imageRepaint()
+			case "k", "up":
+				m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll-1))
+				return m, m.imageRepaint()
+			case "ctrl+d", "pgdown":
+				m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll+5))
+				return m, m.imageRepaint()
+			case "ctrl+u", "pgup":
+				m.helpScroll = max(0, min(m.helpMaxScroll(), m.helpScroll-5))
 				return m, m.imageRepaint()
 			}
 			// Help keys must not trigger actions in the feed underneath it.
@@ -672,7 +700,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		c.err = nil
 		return m, m.imageRepaint(tea.Batch(m.spinner.Tick, fetchPageSeq(
-			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id,
+			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id, c.searchLatest,
 		)))
 	case "r":
 		if post, ok := m.currentPost(); ok {
@@ -746,6 +774,12 @@ func (m *Model) openSelectedThread() tea.Cmd {
 	if !ok {
 		return nil
 	}
+	return m.openThreadRoot(post)
+}
+
+// openThreadRoot opens post as the thread's focal post, resetting the
+// per-thread state and starting the fetch plus the new-reply watch.
+func (m *Model) openThreadRoot(post api.TimelinePost) tea.Cmd {
 	m.cur().feedSelected = m.cur().selected
 	m.mode = modeThread
 	m.cur().threadRootID = post.ID
@@ -996,7 +1030,7 @@ func (m *Model) resetColumnFeed(c *column, kind FeedKind) tea.Cmd {
 	c.viewport.YOffset = 0
 	c.viewport.SetContent("")
 	return fetchPageSeq(
-		m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id,
+		m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, "", false, c.feedSeq, c.id, c.searchLatest,
 	)
 }
 
@@ -1025,7 +1059,7 @@ func (m *Model) maybeLoadMore() tea.Cmd {
 	if len(c.posts) > 0 && c.selected >= len(c.posts)-5 && c.cursor != "" && !c.loadingMore {
 		c.loadingMore = true
 		return tea.Batch(m.spinner.Tick, fetchPageSeq(
-			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, c.cursor, true, c.feedSeq, c.id,
+			m.requestContext(), c.feed, c.searchQuery, c.listID, c.accountID, c.cursor, true, c.feedSeq, c.id, c.searchLatest,
 		))
 	}
 	return nil

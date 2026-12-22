@@ -20,6 +20,8 @@ type Session interface {
 	FetchSearchTimeline(ctx context.Context, query, cursor string, count int) (*api.TimelinePage, error)
 	FetchBookmarks(ctx context.Context, cursor string, count int) (*api.TimelinePage, error)
 	FetchTweetDetail(ctx context.Context, tweetID, cursor string, count int) (*api.ConversationPage, error)
+	FetchUserByScreenName(ctx context.Context, handle string) (*api.User, error)
+	FetchUserPosts(ctx context.Context, user *api.User, cursor string, count int) (*api.TimelinePage, error)
 	FetchViewer(ctx context.Context) (*api.Account, error)
 }
 

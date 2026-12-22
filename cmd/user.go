@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/melqtx/xeet/pkg/api"
@@ -17,6 +16,7 @@ var (
 	userAccount string
 	userJSON    bool
 	userLimit   int
+	userPages   int
 )
 
 var userCmd = &cobra.Command{
@@ -41,44 +41,14 @@ func init() {
 	userCmd.Flags().StringVar(&userAccount, "account", "", "saved account to read with (handle or user id); defaults to the active one")
 	userCmd.Flags().BoolVar(&userJSON, "json", false, "emit the profile and posts as JSON instead of text")
 	userCmd.Flags().IntVar(&userLimit, "limit", 20, "how many recent posts to print (1-100)")
+	userCmd.Flags().IntVar(&userPages, "pages", 2, "upstream pages one run may fetch (1-5)")
 	rootCmd.AddCommand(userCmd)
 }
 
-// parseHandleTarget accepts an @handle, a bare handle, or an x.com profile
-// URL, and returns the screen name.
+// parseHandleTarget delegates to the shared parser so the CLI and MCP
+// accept the same handle shapes.
 func parseHandleTarget(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", fmt.Errorf("handle is required")
-	}
-	if strings.Contains(raw, "://") || strings.Contains(raw, "x.com/") || strings.Contains(raw, "twitter.com/") {
-		if !strings.Contains(raw, "://") {
-			raw = "https://" + raw
-		}
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			return "", fmt.Errorf("parse %q: %w", raw, err)
-		}
-		host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
-		if host != "x.com" && host != "twitter.com" && host != "mobile.x.com" && host != "mobile.twitter.com" {
-			return "", fmt.Errorf("%q is not an x.com or twitter.com profile URL", raw)
-		}
-		segments := strings.FieldsFunc(parsed.Path, func(r rune) bool { return r == '/' })
-		for _, segment := range segments {
-			if segment == "i" || segment == "home" || segment == "search" || segment == "intent" {
-				break
-			}
-			if segment != "" {
-				return strings.TrimPrefix(segment, "@"), nil
-			}
-		}
-		return "", fmt.Errorf("profile URL %q has no handle", raw)
-	}
-	handle := strings.TrimPrefix(raw, "@")
-	if handle == "" {
-		return "", fmt.Errorf("handle is required")
-	}
-	return handle, nil
+	return api.ParseHandleTarget(raw)
 }
 
 func runUser(cmd *cobra.Command, args []string) error {
@@ -88,6 +58,9 @@ func runUser(cmd *cobra.Command, args []string) error {
 	}
 	if userLimit < 1 || userLimit > 100 {
 		return fmt.Errorf("invalid --limit %d (use 1 to 100)", userLimit)
+	}
+	if userPages < 1 || userPages > 5 {
+		return fmt.Errorf("invalid --pages %d (use 1 to 5)", userPages)
 	}
 	configMgr, err := config.NewConfigManager()
 	if err != nil {
@@ -109,7 +82,7 @@ func runUser(cmd *cobra.Command, args []string) error {
 	profile, err := client.FetchUserByScreenName(ctx, handle)
 	if err == nil {
 		var page *api.TimelinePage
-		page, err = fetchUserPosts(ctx, client, profile.ID, userLimit)
+		page, err = fetchUserPosts(ctx, client, profile, userLimit, userPages)
 		if err == nil {
 			if client.ApplyRefreshedQueryIDs(cfg) {
 				_ = configMgr.SaveQueryIDs(cfg)
@@ -123,12 +96,12 @@ func runUser(cmd *cobra.Command, args []string) error {
 	return err
 }
 
-func fetchUserPosts(ctx context.Context, client *api.WebClient, userID string, limit int) (*api.TimelinePage, error) {
+func fetchUserPosts(ctx context.Context, client *api.WebClient, user *api.User, limit, pages int) (*api.TimelinePage, error) {
 	results := &api.TimelinePage{}
 	seen := map[string]bool{}
 	cursor := ""
-	for page := 0; page < 2 && len(results.Posts) < limit; page++ {
-		result, err := client.FetchUserTweets(ctx, userID, cursor, 40)
+	for page := 0; page < pages && len(results.Posts) < limit; page++ {
+		result, err := client.FetchUserPosts(ctx, user, cursor, 40)
 		if err != nil {
 			return nil, err
 		}

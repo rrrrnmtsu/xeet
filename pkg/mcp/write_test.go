@@ -40,6 +40,14 @@ func (r readOnlyOnly) FetchTweetDetail(ctx context.Context, tweetID, cursor stri
 	return r.inner.FetchTweetDetail(ctx, tweetID, cursor, count)
 }
 
+func (r readOnlyOnly) FetchUserByScreenName(ctx context.Context, handle string) (*api.User, error) {
+	return r.inner.FetchUserByScreenName(ctx, handle)
+}
+
+func (r readOnlyOnly) FetchUserPosts(ctx context.Context, user *api.User, cursor string, count int) (*api.TimelinePage, error) {
+	return r.inner.FetchUserPosts(ctx, user, cursor, count)
+}
+
 func (r readOnlyOnly) FetchViewer(ctx context.Context) (*api.Account, error) {
 	return r.inner.FetchViewer(ctx)
 }

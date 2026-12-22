@@ -198,11 +198,18 @@ func (m *Model) requestColumnPreviews(c *column, posts []api.TimelinePost, width
 				continue
 			}
 		}
-		m.previews[post.ID] = previewState{loading: true}
+		variant := previewVariant(m.imageMode)
+		if i == c.selected && (m.imageMode == imageModeNative || m.imageMode == imageModeWezTerm) {
+			// The selected post is the one being looked at: fetch the large
+			// variant straight away instead of medium-then-upgrade, so
+			// selection costs one network round trip, not two.
+			variant = "large"
+		}
+		m.previews[post.ID] = previewState{loading: true, variant: variant}
 		if i == c.selected {
 			selectedChanged = true
 		}
-		cmds = append(cmds, fetchPreview(m.requestContext(), post.ID, post.Media[0], width, rows, m.imageMode, c.id, previewVariant(m.imageMode)))
+		cmds = append(cmds, fetchPreview(m.requestContext(), post.ID, post.Media[0], width, rows, m.imageMode, c.id, variant))
 	}
 	if upgrade := m.maybeUpgradeSelectedPreview(); upgrade != nil {
 		cmds = append(cmds, upgrade)

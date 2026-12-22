@@ -24,6 +24,16 @@ func (m Model) cancelSearch() (tea.Model, tea.Cmd) {
 	return m, m.imageRepaint(m.requestPreviews())
 }
 
+// searchTargetColumn is the column a search submit applies to: the focused
+// one normally, or the managed column when editing its query from the column
+// manager.
+func (m *Model) searchTargetColumn() *column {
+	if m.colmanEditingSearch && m.colSel >= 0 && m.colSel < len(m.columns) {
+		return &m.columns[m.colSel]
+	}
+	return m.cur()
+}
+
 func (m Model) updateSearch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case threadMsg:
@@ -51,6 +61,11 @@ func (m Model) updateSearch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch key.String() {
 		case "esc":
 			return m.cancelSearch()
+		case "tab":
+			// Toggle between X's Top and Latest rankings for this column.
+			target := m.searchTargetColumn()
+			target.searchLatest = !target.searchLatest
+			return m, m.imageRepaint()
 		case "enter":
 			query := strings.TrimSpace(m.searchInput.Value())
 			if query == "" {
