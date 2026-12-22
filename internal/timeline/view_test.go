@@ -48,7 +48,8 @@ func TestStripTrailingMediaLink(t *testing.T) {
 }
 
 func TestHighlightEntitiesShortensLinks(t *testing.T) {
-	got := highlightEntities("see https://example.com/a and @cat #tui", dim)
+	base := lipgloss.NewStyle().Foreground(dim)
+	got := highlightEntities("see https://example.com/a and @cat #tui", &base)
 	if strings.Contains(got, "https://") {
 		t.Fatalf("link scheme was not stripped: %q", got)
 	}
