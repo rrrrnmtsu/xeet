@@ -11,6 +11,7 @@ import (
 	"github.com/melqtx/xeet/pkg/api"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -137,16 +138,13 @@ func (m Model) viewAttachments(width int) string {
 			prefix = "  › "
 			style = style.Foreground(blue)
 		}
-		available := width - 28
-		if available < 8 {
-			available = 8
-		}
-		name := truncateRunes(a.Name, available)
 		meta := fmt.Sprintf("%s · %dx%d · %s", a.Format, a.Width, a.Height, media.HumanBytes(int(a.Size)))
 		if width < 52 || a.IsVideo() {
 			meta = fmt.Sprintf("%s · %s", a.Format, media.HumanBytes(int(a.Size)))
 		}
-		rows = append(rows, style.Render(prefix+name+"  "+meta))
+		available := width - lipgloss.Width(prefix) - lipgloss.Width(meta) - 2
+		name := truncateRunes(a.Name, available)
+		rows = append(rows, style.Render(truncateRunesPreservingIndent(prefix+name+"  "+meta, width)))
 	}
 	if m.focus == focusAttachments {
 		rows = append(rows, lipgloss.NewStyle().Foreground(muted).Render("    arrows pick  •  delete remove  •  tab back"))
@@ -222,18 +220,17 @@ func (m Model) viewDialog() string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 }
 
+// Keep the attachment on one terminal row, including CJK and joined emoji.
 func truncateRunes(s string, max int) string {
+	name := strings.Join(strings.Fields(s), " ")
+	return truncateRunesPreservingIndent(name, max)
+}
+
+func truncateRunesPreservingIndent(s string, max int) string {
 	if max <= 0 {
 		return ""
 	}
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= max {
-		return string(r)
-	}
-	if max == 1 {
-		return "…"
-	}
-	return string(r[:max-1]) + "…"
+	return ansi.Truncate(s, max, "…")
 }
 
 func plural(n int) string {
